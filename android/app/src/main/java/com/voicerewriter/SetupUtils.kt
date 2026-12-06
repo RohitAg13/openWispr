@@ -1,5 +1,6 @@
 package com.voicerewriter
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -30,12 +31,12 @@ object SetupUtils {
     fun canDrawOverlays(ctx: Context): Boolean = AndroidSettings.canDrawOverlays(ctx)
 
     fun accessibilityEnabled(ctx: Context): Boolean {
-        val expected = "${ctx.packageName}/${OpenWisprAccessibilityService::class.java.name}"
+        val expected = ComponentName(ctx, OpenWisprAccessibilityService::class.java)
         val enabled = AndroidSettings.Secure.getString(
             ctx.contentResolver,
             AndroidSettings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
         ).orEmpty()
-        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
     // ---- bubble service ----
