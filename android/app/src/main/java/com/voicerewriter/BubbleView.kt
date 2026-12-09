@@ -16,6 +16,9 @@ import android.os.SystemClock
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
+import com.voicerewriter.ui.BubblePalette
+import com.voicerewriter.ui.ThemePalette
+import com.voicerewriter.ui.bubblePaletteFor
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -99,31 +102,7 @@ class BubbleView(context: Context) : View(context) {
         /** Shortest a waveform bar may draw, as a fraction of its full height. See [pushAmplitude]. */
         private const val QUIET_BAR = 0.20f
 
-
-
-        // --- Palette, converted from the design's OKLCH values ---
-        // Light
-        private const val SURFACE = 0xFFFFFDF9.toInt()
-        private const val EDGE = 0xFFE0D6CA.toInt()
-        private const val MARK = 0xFFCD6E4C.toInt()
-        private const val LIFT_EDGE = 0xFFDE8D6A.toInt()
-        private const val GLOW_LIGHT = 0xFFFFCCA1.toInt()
-        private const val COPIED_BG_LIGHT = 0xFF3B2921.toInt()
-        private const val COPIED_ICON_LIGHT = 0xFFA1E4AE.toInt()
-        private const val COPIED_TEXT_LIGHT = 0xFFFFFBF4.toInt()
-        // Dark — a charcoal surface and a brighter mark, so it doesn't vanish on dark screens.
-        private const val SURFACE_DK = 0xFF2F231E.toInt()
-        private const val EDGE_DK = 0xFF594941.toInt()
-        private const val MARK_DK = 0xFFF4A16D.toInt()
-        private const val GLOW_DK = 0xFFB46B40.toInt()
-        private const val COPIED_BG_DK = 0xFFF6F1E9.toInt()
-        private const val COPIED_ICON_DK = 0xFF137738.toInt()
-        private const val COPIED_TEXT_DK = 0xFF36241D.toInt()
-        // Shared
-        private const val LISTEN_FROM = 0xFFF4AD67.toInt()
-        private const val LISTEN_TO = 0xFFD86A4D.toInt()
-        private const val HALO = 0xFFE67D58.toInt()
-        private const val CREAM = 0xFFFFFBF4.toInt()
+        /** Semantic confirmation green for the inserted-check state across all themes. */
         private const val GREEN = 0xFF3B9555.toInt()
     }
 
@@ -170,13 +149,26 @@ class BubbleView(context: Context) : View(context) {
         }
 
     /**
-     * Whether the host screen is dark. Not the app's own theme — the bubble floats over other
-     * apps, and we cannot sample what is behind it, so the system dark-mode setting is the best
-     * available proxy for "the screen under me is dark". Set by [BubbleService], which also
-     * refreshes it on a configuration change.
+     * Whether the bubble renders in dark mode. When the user leaves the theme on System, this
+     * tracks the system dark-mode setting (the best proxy for whether the app underneath is dark);
+     * an explicit Light or Dark choice in Settings overrides it. Updated by [BubbleService].
      */
     var dark: Boolean = false
-        set(value) { if (field != value) { field = value; invalidate() } }
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** Active color palette, synced with [com.voicerewriter.ui.ThemePalette] by [BubbleService]. */
+    var palette: BubblePalette = bubblePaletteFor(ThemePalette.SUNSET, dark = false)
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
 
     /** Whether idle fades back. The design's default; exposed so it stays a one-line change. */
     var dim: Boolean = true
@@ -213,9 +205,9 @@ class BubbleView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun surface() = if (dark) SURFACE_DK else SURFACE
-    private fun edge() = if (dark) EDGE_DK else EDGE
-    private fun markColor() = if (dark) MARK_DK else MARK
+    private fun surface() = palette.surface
+    private fun edge() = palette.edge
+    private fun markColor() = palette.mark
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -254,7 +246,7 @@ class BubbleView(context: Context) : View(context) {
         val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), alpha)
         fillPaint.shader = null
         fillPaint.color = surface()
-        shadow(9f, 4f, if (dark) 0xA6000000.toInt() else 0x4D5A4232)
+        shadow(9f, 4f, palette.quietShadow)
         roundRect(canvas, content, fillPaint)
         fillPaint.clearShadowLayer()
         edgePaint.color = edge()
@@ -275,10 +267,10 @@ class BubbleView(context: Context) : View(context) {
         canvas.scale(1.12f, 1.12f, content.centerX(), content.centerY())
         fillPaint.shader = null
         fillPaint.color = surface()
-        shadow(14f, 7f, if (dark) 0xB3000000.toInt() else 0x735A4232)
+        shadow(14f, 7f, palette.liftedShadow)
         roundRect(canvas, content, fillPaint)
         fillPaint.clearShadowLayer()
-        edgePaint.color = LIFT_EDGE
+        edgePaint.color = palette.liftEdge
         edgePaint.strokeWidth = dp(1.5f)
         scratch.set(content)
         scratch.inset(dp(0.75f), dp(0.75f))
@@ -308,13 +300,13 @@ class BubbleView(context: Context) : View(context) {
         // clipped by the window edge no matter how wide the pill is.
         val haloT = (t % 1.6f) / 1.6f
         val grow = dp(PAD_DP) * haloT
-        haloPaint.color = HALO
+        haloPaint.color = palette.halo
         haloPaint.alpha = (0.55f * (1f - haloT) * 255).toInt()
         scratch.set(content)
         scratch.inset(-grow, -grow)
         roundRect(canvas, scratch, haloPaint)
 
-        // Sunset fill. CSS `linear-gradient(140deg, ...)`: the gradient line points 140deg
+        // Accent gradient fill. CSS `linear-gradient(140deg, ...)`: the gradient line points 140deg
         // clockwise from straight up, i.e. (sin a, -cos a).
         val a = Math.toRadians(140.0)
         val dx = sin(a).toFloat()
@@ -325,16 +317,16 @@ class BubbleView(context: Context) : View(context) {
         fillPaint.shader = LinearGradient(
             cx - dx * len / 2f, cy - dy * len / 2f,
             cx + dx * len / 2f, cy + dy * len / 2f,
-            LISTEN_FROM, LISTEN_TO, Shader.TileMode.CLAMP,
+            palette.listenFrom, palette.listenTo, Shader.TileMode.CLAMP,
         )
         fillPaint.color = Color.WHITE
-        shadow(11f, 5f, 0x99A24A2E.toInt())
+        shadow(11f, 5f, palette.listenShadow)
         roundRect(canvas, content, fillPaint)
         fillPaint.clearShadowLayer()
         fillPaint.shader = null
 
         val inset = dp(14f)
-        accentPaint.color = CREAM
+        accentPaint.color = palette.onListen
 
         // Breathing dot, left. Says "live" even in the moment between words, when the bars sit flat.
         val breathe = 0.45f + 0.40f * (0.5f + 0.5f * sin(t / 1.2f * 2f * Math.PI.toFloat()))
@@ -365,7 +357,7 @@ class BubbleView(context: Context) : View(context) {
     private fun drawProcessing(canvas: Canvas, t: Float) {
         fillPaint.shader = null
         fillPaint.color = surface()
-        shadow(9f, 4f, if (dark) 0xA6000000.toInt() else 0x4D5A4232)
+        shadow(9f, 4f, palette.quietShadow)
         roundRect(canvas, content, fillPaint)
         fillPaint.clearShadowLayer()
         edgePaint.color = edge()
@@ -377,16 +369,16 @@ class BubbleView(context: Context) : View(context) {
         val cx = content.centerX()
         val cy = content.centerY()
 
-        // Glow: a warm disc that swells and fades on its own 2.4s cycle, slower than the dots,
+        // Glow: a soft disc that swells and fades on its own 2.4s cycle, slower than the dots,
         // so the two never line up into a pulse.
         val gT = 0.5f - 0.5f * cos(t / 2.4f * 2f * Math.PI.toFloat())
         val radius = (content.height() / 2f - dp(4f)) * (0.78f + 0.22f * gT)
         val glowAlpha = (0.35f + 0.50f * gT) * (if (dark) 0.55f else 0.9f)
         glowPaint.shader = RadialGradient(
             cx, cy, max(1f, radius),
-            Color.argb((glowAlpha * 255).toInt(), Color.red(if (dark) GLOW_DK else GLOW_LIGHT),
-                Color.green(if (dark) GLOW_DK else GLOW_LIGHT),
-                Color.blue(if (dark) GLOW_DK else GLOW_LIGHT)),
+            Color.argb((glowAlpha * 255).toInt(), Color.red(palette.glow),
+                Color.green(palette.glow),
+                Color.blue(palette.glow)),
             Color.TRANSPARENT, Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(cx, cy, radius, glowPaint)
@@ -396,7 +388,7 @@ class BubbleView(context: Context) : View(context) {
         val dotR = dp(2.75f)
         val gap = dp(4f)
         val step = dotR * 2 + gap
-        accentPaint.color = if (dark) MARK_DK else MARK
+        accentPaint.color = markColor()
         for (i in 0 until 3) {
             val phase = (t / 1.5f + i * (0.2f / 1.5f)) * 2f * Math.PI.toFloat()
             val s = 0.5f + 0.5f * sin(phase)
@@ -428,7 +420,7 @@ class BubbleView(context: Context) : View(context) {
         checkPath.lineTo(ox + 9.5f * u, oy + 17.5f * u)
         checkPath.lineTo(ox + 19.5f * u, oy + 7f * u)
         val drawT = ((t - 0.08f) / 0.35f).coerceIn(0f, 1f)
-        checkPaint.color = CREAM
+        checkPaint.color = 0xFFFFFBF4.toInt()
         pathMeasure.setPath(checkPath, false)
         checkSegment.reset()
         pathMeasure.getSegment(0f, pathMeasure.length * drawT, checkSegment, true)
@@ -445,21 +437,21 @@ class BubbleView(context: Context) : View(context) {
         val save = canvas.save()
         canvas.scale(pop(t), pop(t), content.centerX(), content.centerY())
         fillPaint.shader = null
-        fillPaint.color = if (dark) COPIED_BG_DK else COPIED_BG_LIGHT
-        shadow(10f, 5f, if (dark) 0x99000000.toInt() else 0x80231A14.toInt())
+        fillPaint.color = palette.copiedBg
+        shadow(10f, 5f, palette.copiedShadow)
         roundRect(canvas, content, fillPaint)
         fillPaint.clearShadowLayer()
 
         val iconSize = dp(17f)
         val gap = dp(7f)
         val text = "Copied"
-        labelPaint.color = if (dark) COPIED_TEXT_DK else COPIED_TEXT_LIGHT
+        labelPaint.color = palette.copiedText
         val textW = labelPaint.measureText(text)
         var x = content.centerX() - (iconSize + gap + textW) / 2f
         clipboard?.let { c ->
             val top = (content.centerY() - iconSize / 2f).toInt()
             c.setBounds(x.toInt(), top, (x + iconSize).toInt(), top + iconSize.toInt())
-            c.setTint(if (dark) COPIED_ICON_DK else COPIED_ICON_LIGHT)
+            c.setTint(palette.copiedIcon)
             c.draw(canvas)
         }
         x += iconSize + gap

@@ -65,12 +65,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
-import com.voicerewriter.ui.BrandCoral
-import com.voicerewriter.ui.MarkCream
 import com.voicerewriter.ui.Mulish
 import com.voicerewriter.ui.OpenWisprTheme
 import com.voicerewriter.ui.PlexMono
-import com.voicerewriter.ui.SunsetBrush
+import com.voicerewriter.ui.openWisprColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -361,7 +359,7 @@ class HomeActivity : ComponentActivity() {
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Box(Modifier.size(11.dp).clip(CircleShape).background(SunsetBrush))
+                Box(Modifier.size(11.dp).clip(CircleShape).background(openWisprColors.brush))
                 Eyebrow("Ready")
             }
         }
@@ -851,8 +849,9 @@ class HomeActivity : ComponentActivity() {
         ) {
             Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Box(Modifier.size(46.dp).clip(CircleShape).background(SunsetBrush), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_aperture), null, tint = MarkCream, modifier = Modifier.size(26.dp))
+                val brand = openWisprColors
+                Box(Modifier.size(46.dp).clip(CircleShape).background(brand.brush), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_aperture), null, tint = brand.onAccent, modifier = Modifier.size(26.dp))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("History is off", fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
@@ -904,12 +903,13 @@ class HomeActivity : ComponentActivity() {
                     }
                     // Talk (raised FAB)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val brand = openWisprColors
                         Box(
-                            Modifier.offset(y = (-18).dp).size(58.dp).clip(CircleShape).background(SunsetBrush)
+                            Modifier.offset(y = (-18).dp).size(58.dp).clip(CircleShape).background(brand.brush)
                                 .clickable { haptic(); onTalk() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(painterResource(R.drawable.ic_aperture), null, tint = MarkCream,
+                            Icon(painterResource(R.drawable.ic_aperture), null, tint = brand.onAccent,
                                 modifier = Modifier.size(30.dp))
                         }
                         Text("Talk", fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,

@@ -46,7 +46,7 @@ class FixDictationActivity : ComponentActivity() {
         val repo = VocabRepository(applicationContext)
         val text = LastDictation.get(applicationContext)
         setContent {
-            com.voicerewriter.ui.OpenWisprTheme {
+            com.voicerewriter.ui.OpenWisprTheme(updateSystemBars = false) {
                 Surface(color = MaterialTheme.colorScheme.background) { FixScreen(repo, text) }
             }
         }
