@@ -12,12 +12,8 @@ import com.voicerewriter.textproc.AppContext
 import com.voicerewriter.textproc.TextProcessor
 import com.voicerewriter.textproc.TextProcessingConfig
 import com.voicerewriter.textproc.VocabCorrector
-import com.voicerewriter.ui.BrandAmber
-import com.voicerewriter.ui.BrandCoral
-import com.voicerewriter.ui.BrandRose
-import com.voicerewriter.ui.MarkCream
 import com.voicerewriter.ui.OpenWisprTheme
-import com.voicerewriter.ui.SunsetBrush
+import com.voicerewriter.ui.openWisprColors
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -187,7 +183,7 @@ class RewriteActivity : ComponentActivity() {
         }
 
         setContent {
-            OpenWisprTheme {
+            OpenWisprTheme(updateSystemBars = false) {
                 when {
                     processTextMode ->
                         ChipRewriteSheet(
@@ -1144,7 +1140,7 @@ class RewriteActivity : ComponentActivity() {
     private fun SheetHeader(title: String) {
         // Mono uppercase "eyebrow" caption (handoff label spec).
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(SunsetBrush))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(openWisprColors.brush))
             Text(
                 title.uppercase(),
                 style = MaterialTheme.typography.labelMedium,
@@ -1177,6 +1173,7 @@ class RewriteActivity : ComponentActivity() {
     /** Transcribing/Polishing: a rotating sunset ring around the cream Aperture mark. */
     @Composable
     private fun TranscribingRing(label: String) {
+        val brand = openWisprColors
         val t = rememberInfiniteTransition(label = "ring")
         val angle by t.animateFloat(
             initialValue = 0f, targetValue = 360f,
@@ -1190,7 +1187,7 @@ class RewriteActivity : ComponentActivity() {
                         val w = 4.dp.toPx()
                         drawArc(
                             brush = Brush.sweepGradient(
-                                listOf(BrandAmber.copy(alpha = 0f), BrandAmber, BrandCoral, BrandRose),
+                                listOf(brand.accentStart.copy(alpha = 0f), brand.accentStart, brand.accentMid, brand.accentEnd),
                             ),
                             startAngle = 0f,
                             sweepAngle = 300f,
@@ -1219,6 +1216,7 @@ class RewriteActivity : ComponentActivity() {
     /** Listening: a sunset-gradient disc with live equalizer bars and outward ripple rings. */
     @Composable
     private fun ListeningOrb(amps: List<Float>, modifier: Modifier = Modifier) {
+        val brand = openWisprColors
         val t = rememberInfiniteTransition(label = "orb")
         val ripple by t.animateFloat(
             initialValue = 0f, targetValue = 1f,
@@ -1236,7 +1234,7 @@ class RewriteActivity : ComponentActivity() {
                     val p = (ripple + k * 0.5f) % 1f
                     val r = baseR * (1f + p * 1.7f)
                     drawCircle(
-                        color = BrandCoral.copy(alpha = (1f - p) * 0.35f),
+                        color = brand.accentMid.copy(alpha = (1f - p) * 0.35f),
                         radius = r,
                         center = center,
                         style = Stroke(width = 2.dp.toPx()),
@@ -1245,9 +1243,9 @@ class RewriteActivity : ComponentActivity() {
 
                 // Gradient disc, gently breathing with the live level.
                 val discR = baseR * (1f + level * 0.12f)
-                drawCircle(brush = SunsetBrush, radius = discR, center = center)
+                drawCircle(brush = brand.brush, radius = discR, center = center)
 
-                // Cream equalizer bars over the disc.
+                // Contrast equalizer bars over the disc.
                 val bars = amps.takeLast(9)
                 if (bars.isNotEmpty()) {
                     val span = discR * 1.25f
@@ -1257,7 +1255,7 @@ class RewriteActivity : ComponentActivity() {
                         val h = (a * discR * 1.6f).coerceIn(barW, discR * 1.7f)
                         val x = center.x - span + i * slot + slot / 2f
                         drawRoundRect(
-                            color = MarkCream,
+                            color = brand.onAccent,
                             topLeft = Offset(x - barW / 2f, center.y - h / 2f),
                             size = Size(barW, h),
                             cornerRadius = CornerRadius(barW / 2f, barW / 2f),

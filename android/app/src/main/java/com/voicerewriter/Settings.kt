@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.voicerewriter.ui.ThemeMode
+import com.voicerewriter.ui.ThemePalette
+import com.voicerewriter.ui.ThemePrefsCache
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -70,6 +73,9 @@ data class Settings(
     // hallucinates or returns empty text on ~20% of NeMo-TDT requests; greedy_search (used
     // otherwise) is unaffected. See LocalParakeetStt for the full story.
     val parakeetHotwordsExperimental: Boolean = false,
+    // --- Appearance ---
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themePalette: ThemePalette = ThemePalette.SUNSET,
 ) {
     /**
      * Whether to run the LLM polish layer on dictation. On by default — onboarding downloads
@@ -121,6 +127,8 @@ class SettingsRepository(private val context: Context) {
         val BUBBLE_ONLY_ON_FIELDS = booleanPreferencesKey("bubbleOnlyOnFields")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("hasCompletedOnboarding")
         val PARAKEET_HOTWORDS_EXPERIMENTAL = booleanPreferencesKey("parakeetHotwordsExperimental")
+        val THEME_MODE = stringPreferencesKey("themeMode")
+        val THEME_PALETTE = stringPreferencesKey("themePalette")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -146,6 +154,8 @@ class SettingsRepository(private val context: Context) {
             bubbleOnlyOnFields = p[Keys.BUBBLE_ONLY_ON_FIELDS] ?: defaults.bubbleOnlyOnFields,
             hasCompletedOnboarding = p[Keys.HAS_COMPLETED_ONBOARDING] ?: defaults.hasCompletedOnboarding,
             parakeetHotwordsExperimental = p[Keys.PARAKEET_HOTWORDS_EXPERIMENTAL] ?: defaults.parakeetHotwordsExperimental,
+            themeMode = ThemeMode.from(p[Keys.THEME_MODE]),
+            themePalette = ThemePalette.from(p[Keys.THEME_PALETTE]),
         )
     }
 
@@ -173,7 +183,10 @@ class SettingsRepository(private val context: Context) {
             p[Keys.BUBBLE_ONLY_ON_FIELDS] = s.bubbleOnlyOnFields
             p[Keys.HAS_COMPLETED_ONBOARDING] = s.hasCompletedOnboarding
             p[Keys.PARAKEET_HOTWORDS_EXPERIMENTAL] = s.parakeetHotwordsExperimental
+            p[Keys.THEME_MODE] = s.themeMode.key
+            p[Keys.THEME_PALETTE] = s.themePalette.key
         }
+        ThemePrefsCache.update(s.themeMode, s.themePalette)
     }
 
     /** Persist just the onboarding-complete flag without disturbing other prefs. */

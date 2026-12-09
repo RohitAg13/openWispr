@@ -66,7 +66,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.voicerewriter.ui.MonoEyebrow
 import com.voicerewriter.ui.OpenWisprTheme
-import com.voicerewriter.ui.SunsetBrush
+import com.voicerewriter.ui.openWisprColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -454,13 +454,14 @@ private fun Eyebrow(text: String) {
 
 @Composable
 private fun LogoCircle(diameter: Int) {
+    val brand = openWisprColors
     Box(
-        Modifier.size(diameter.dp).clip(CircleShape).background(SunsetBrush),
+        Modifier.size(diameter.dp).clip(CircleShape).background(brand.brush),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null,
-            tint = com.voicerewriter.ui.MarkCream, modifier = Modifier.size((diameter * 0.5f).dp),
+            tint = brand.onAccent, modifier = Modifier.size((diameter * 0.5f).dp),
         )
     }
 }
@@ -625,8 +626,9 @@ private fun ModelCard(icon: ImageVector, name: String, state: String, pct: Float
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(SunsetBrush), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = com.voicerewriter.ui.MarkCream, modifier = Modifier.size(20.dp))
+            val brand = openWisprColors
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(brand.brush), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = brand.onAccent, modifier = Modifier.size(20.dp))
             }
             Text(
                 name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
@@ -793,15 +795,16 @@ private fun A11yStep(
 @Composable
 private fun MockSettingsRow(label: String, subtitle: String, on: Boolean) {
     val cs = MaterialTheme.colorScheme
+    val brand = openWisprColors
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cs.surface)
             .border(1.5.dp, cs.primary, RoundedCornerShape(12.dp)).padding(13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(SunsetBrush), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(brand.brush), contentAlignment = Alignment.Center) {
             Icon(
                 androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null,
-                tint = com.voicerewriter.ui.MarkCream, modifier = Modifier.size(16.dp),
+                tint = brand.onAccent, modifier = Modifier.size(16.dp),
             )
         }
         Column(Modifier.weight(1f)) {
@@ -814,7 +817,7 @@ private fun MockSettingsRow(label: String, subtitle: String, on: Boolean) {
                 .background(if (on) cs.primary else cs.outline),
             contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            Box(Modifier.padding(horizontal = 3.dp).size(17.dp).clip(CircleShape).background(com.voicerewriter.ui.MarkCream))
+            Box(Modifier.padding(horizontal = 3.dp).size(17.dp).clip(CircleShape).background(brand.onAccent))
         }
     }
 }
@@ -884,12 +887,13 @@ private fun TryItStep(
                 }
                 Spacer(Modifier.height(28.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val brand = openWisprColors
                     Box(
-                        Modifier.size(96.dp).clip(CircleShape).background(SunsetBrush)
+                        Modifier.size(96.dp).clip(CircleShape).background(brand.brush)
                             .clickable(enabled = modelReady && micGranted) { onTry() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null, tint = com.voicerewriter.ui.MarkCream, modifier = Modifier.size(48.dp))
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null, tint = brand.onAccent, modifier = Modifier.size(48.dp))
                     }
                 }
                 Spacer(Modifier.height(16.dp))

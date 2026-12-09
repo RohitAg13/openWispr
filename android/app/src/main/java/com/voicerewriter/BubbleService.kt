@@ -28,6 +28,10 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.content.ContextCompat
 import com.arm.aichat.AiChat
+import com.voicerewriter.ui.ThemeMode
+import com.voicerewriter.ui.ThemePalette
+import com.voicerewriter.ui.bubblePaletteFor
+import com.voicerewriter.ui.resolveColorScheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -135,6 +139,8 @@ class BubbleService : Service() {
     // Field-gated visibility: when on (and accessibility is available), the bubble
     // only appears while a text field is focused — like a contextual keyboard key.
     @Volatile private var gateSetting = true
+    @Volatile private var themeMode = ThemeMode.SYSTEM
+    @Volatile private var themePalette = ThemePalette.SUNSET
     private var fieldFocused = false
     private var recording = false
 
@@ -147,9 +153,12 @@ class BubbleService : Service() {
         } catch (e: Exception) {
             android.util.Log.e("BubbleService", "startForeground failed", e)
         }
-        gateSetting = try {
-            runBlocking { SettingsRepository(applicationContext).get().bubbleOnlyOnFields }
-        } catch (_: Exception) { true }
+        val initialSettings = try {
+            runBlocking { SettingsRepository(applicationContext).get() }
+        } catch (_: Exception) { Settings() }
+        gateSetting = initialSettings.bubbleOnlyOnFields
+        themeMode = initialSettings.themeMode
+        themePalette = initialSettings.themePalette
         addBubble()
         isRunning = true
         instance = this
@@ -193,7 +202,7 @@ class BubbleService : Service() {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        bubble?.dark = isNightMode()
+        applyTheme()
         // A rotation or a fold changes the screen width, so the docked edge moved.
         redock(animate = false)
     }
@@ -201,6 +210,33 @@ class BubbleService : Service() {
     private fun isNightMode(): Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+
+    private fun applyTheme() {
+        val view = bubble ?: return
+        val effectiveDark = themeMode.resolveDark(isNightMode())
+        val dynamicScheme = if (themePalette == ThemePalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            resolveColorScheme(this, themePalette, effectiveDark)
+        } else {
+            null
+        }
+        view.dark = effectiveDark
+        view.palette = bubblePaletteFor(themePalette, effectiveDark, dynamicScheme)
+    }
+
+    /** Update the live bubble's theme (e.g. after a Settings change). */
+    fun refreshTheme(mode: ThemeMode? = null, palette: ThemePalette? = null) {
+        if (mode != null && palette != null) {
+            themeMode = mode
+            themePalette = palette
+        } else {
+            try {
+                val s = runBlocking { SettingsRepository(applicationContext).get() }
+                themeMode = s.themeMode
+                themePalette = s.themePalette
+            } catch (_: Exception) { /* keep current */ }
+        }
+        mainHandler.post { applyTheme() }
+    }
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
@@ -256,7 +292,16 @@ class BubbleService : Service() {
     private fun addBubble() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-        val view = BubbleView(this).apply { dark = isNightMode() }
+        val effectiveDark = themeMode.resolveDark(isNightMode())
+        val dynamicScheme = if (themePalette == ThemePalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            resolveColorScheme(this, themePalette, effectiveDark)
+        } else {
+            null
+        }
+        val view = BubbleView(this).apply {
+            dark = effectiveDark
+            palette = bubblePaletteFor(themePalette, effectiveDark, dynamicScheme)
+        }
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY

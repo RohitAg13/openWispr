@@ -13,9 +13,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -74,18 +78,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
-import com.voicerewriter.ui.MarkCream
 import com.voicerewriter.ui.MonoEyebrow
 import com.voicerewriter.ui.OpenWisprTheme
-import com.voicerewriter.ui.SunsetBrush
+import com.voicerewriter.ui.ThemeMode
+import com.voicerewriter.ui.ThemePalette
 import com.voicerewriter.ui.Wordmark
+import com.voicerewriter.ui.accentColorsFor
+import com.voicerewriter.ui.openWisprColors
+import com.voicerewriter.ui.resolveColorScheme
 import kotlinx.coroutines.launch
 
 /**
  * Settings, redesigned to the OpenWispr Settings spec: a sectioned, on-device-first
  * surface — setup status, Voice (engine segment + per-model download manager, Parakeet
  * recommended on top), Cleanup & Polish (smart cleanup + AI-polish level + advanced
- * polish model), Bubble, Privacy, Personalization, Reliability, General. Changes persist
+ * polish model), Bubble, Appearance, Privacy, Personalization, Reliability, General. Changes persist
  * immediately. All prior capabilities (cloud STT/LLM providers, voice profile, etc.) are
  * preserved under the relevant sections / Advanced.
  */
@@ -95,7 +102,7 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val repo = SettingsRepository(applicationContext)
         setContent {
-            OpenWisprTheme {
+            OpenWisprTheme(lightStatusBarOnLight = false) {
                 SettingsScreen(repo) { lifecycleScope.launch { it() } }
             }
         }
@@ -136,6 +143,8 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
     var reviewBeforeInsert by remember { mutableStateOf(false) }
     var parakeetHotwordsExperimental by remember { mutableStateOf(false) }
     var bubbleOnlyOnFields by remember { mutableStateOf(true) }
+    var themeMode by remember { mutableStateOf(ThemeMode.SYSTEM) }
+    var themePalette by remember { mutableStateOf(ThemePalette.SUNSET) }
     var keepHistory by remember { mutableStateOf(DictationHistory.keepHistory(context)) }
     var audioKeepDays by remember { mutableStateOf(PendingAudio.keepDays(context)) }
 
@@ -176,6 +185,8 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         vadAutoStop = s.vadAutoStop; bubbleOnlyOnFields = s.bubbleOnlyOnFields
         reviewBeforeInsert = s.reviewBeforeInsert
         parakeetHotwordsExperimental = s.parakeetHotwordsExperimental
+        themeMode = s.themeMode
+        themePalette = s.themePalette
         a11yEnabled = SetupUtils.accessibilityEnabled(context)
         notifOn = SetupUtils.notificationsGranted(context)
         micGranted = SetupUtils.micGranted(context)
@@ -232,12 +243,15 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         reviewBeforeInsert = reviewBeforeInsert,
         hasCompletedOnboarding = true,
         parakeetHotwordsExperimental = parakeetHotwordsExperimental,
+        themeMode = themeMode,
+        themePalette = themePalette,
     )
 
     // Persist silently on every change (the design saves immediately).
     fun persist() = launch {
         repo.save(snapshot())
         BubbleService.instance?.refreshGating()
+        BubbleService.instance?.refreshTheme(themeMode, themePalette)
     }
 
     fun sttModelState(id: String): String = when {
@@ -543,6 +557,49 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                 }
             }
 
+            // ---------------- APPEARANCE ----------------
+            Section("Appearance") {
+                Card {
+                    Padded {
+                        Label("Theme")
+                        Text(
+                            "Light, dark, or match your phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(11.dp))
+                        Segment(
+                            options = ThemeMode.entries.map { it.key to it.label },
+                            selected = themeMode.key,
+                            onSelect = { key ->
+                                themeMode = ThemeMode.from(key)
+                                persist()
+                            },
+                        )
+                    }
+                    Divider()
+                    Padded {
+                        Label("Color palette")
+                        Text(
+                            "Applies to the app and floating bubble.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        val previewDark = themeMode.resolveDark(isSystemInDarkTheme())
+                        ThemePaletteGrid(
+                            palettes = remember { ThemePalette.available() },
+                            selected = themePalette,
+                            dark = previewDark,
+                            onSelect = { p ->
+                                themePalette = p
+                                persist()
+                            },
+                        )
+                    }
+                }
+            }
+
             // ---------------- PRIVACY ----------------
             Section("Privacy") {
                 Card {
@@ -793,14 +850,146 @@ private fun keyPlaceholder(provider: String) = when (provider) {
 
 @Composable
 private fun HeroHeader() {
+    val brand = openWisprColors
     Column(
-        Modifier.fillMaxWidth().background(SunsetBrush).statusBarsPadding().padding(24.dp, 22.dp, 24.dp, 24.dp),
+        Modifier.fillMaxWidth().background(brand.brush).statusBarsPadding().padding(24.dp, 22.dp, 24.dp, 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null, tint = MarkCream, modifier = Modifier.size(40.dp))
-            Text("Settings", color = MarkCream, style = Wordmark)
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null, tint = brand.onAccent, modifier = Modifier.size(40.dp))
+            Text("Settings", color = brand.onAccent, style = Wordmark)
         }
+    }
+}
+
+/**
+ * Three-column palette picker rendered as circular gradient orbs previewing each theme's
+ * canvas, primary accent, and secondary highlight in the active light/dark appearance.
+ */
+@Composable
+private fun ThemePaletteGrid(
+    palettes: List<ThemePalette>,
+    selected: ThemePalette,
+    dark: Boolean,
+    onSelect: (ThemePalette) -> Unit,
+) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        palettes.chunked(3).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                row.forEach { palette ->
+                    val isSelected = palette == selected
+                    val dynamicScheme = remember(palette, dark) {
+                        if (palette == ThemePalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            resolveColorScheme(context, palette, dark)
+                        } else {
+                            null
+                        }
+                    }
+                    val tokens = remember(palette, dark, dynamicScheme) {
+                        accentColorsFor(palette, dark, dynamicScheme)
+                    }
+                    ThemePaletteOrbTile(
+                        label = palette.label,
+                        canvasColor = tokens.previewCanvas,
+                        accentColor = tokens.previewAccent,
+                        secondaryColor = tokens.previewSecondary,
+                        selected = isSelected,
+                        dark = dark,
+                        onClick = { onSelect(palette) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - row.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePaletteOrbTile(
+    label: String,
+    canvasColor: Color,
+    accentColor: Color,
+    secondaryColor: Color,
+    selected: Boolean,
+    dark: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) cs.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            val ringModifier = if (selected) {
+                Modifier.size(58.dp).border(2.5.dp, cs.primary, CircleShape).padding(3.5.dp)
+            } else {
+                Modifier.size(58.dp).padding(3.5.dp)
+            }
+            Box(
+                modifier = ringModifier
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.dp,
+                        color = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(canvasColor)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            0.0f to accentColor,
+                            0.55f to accentColor.copy(alpha = if (dark) 0.52f else 0.48f),
+                            1.0f to Color.Transparent,
+                            center = Offset(size.width * 0.28f, size.height * 0.24f),
+                            radius = size.maxDimension * 0.92f,
+                        ),
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            0.0f to secondaryColor.copy(alpha = if (dark) 0.65f else 0.72f),
+                            0.75f to Color.Transparent,
+                            center = Offset(size.width * 0.80f, size.height * 0.82f),
+                            radius = size.maxDimension * 0.78f,
+                        ),
+                    )
+                }
+                if (selected) {
+                    Box(
+                        Modifier.size(20.dp).clip(CircleShape).background(cs.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = cs.onPrimary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
