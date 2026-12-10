@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
@@ -392,9 +393,13 @@ class HomeActivity : ComponentActivity() {
                 Spacer(Modifier.height(16.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)))
                 Spacer(Modifier.height(15.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    StatChip("Accept", rateLabel(stats?.acceptRate ?: -1))
-                    StatChip("On-device", rateLabel(stats?.onDeviceRate ?: -1))
+                // fillMaxWidth + weights so the pair can never ask for more room than the
+                // band has. `fill = false` keeps each chip content-sized at ordinary font
+                // scales (they do not stretch), while capping it at half the row once the
+                // text grows — which is what stops the overflow that made the labels wrap.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    StatChip("Accept", rateLabel(stats?.acceptRate ?: -1), Modifier.weight(1f, fill = false))
+                    StatChip("On-device", rateLabel(stats?.onDeviceRate ?: -1), Modifier.weight(1f, fill = false))
                 }
             }
         }
@@ -414,10 +419,23 @@ class HomeActivity : ComponentActivity() {
                 // to give somewhere. Giving on size keeps one line; giving on width is what
                 // produced the two-characters-per-line band. [formatWords] keeps the common
                 // case at four glyphs, so 30.sp is what almost everyone sees.
-                fontSize = when (value.length) {
-                    in 0..5 -> 30.sp
-                    6 -> 25.sp
-                    else -> 21.sp
+                // The ladder below says what fits this cell at font scale 1; dividing by the
+                // scale holds that physical size however the user has set their text size.
+                //
+                // This is the one place in the app that deliberately opts out of text
+                // scaling, and it is a trade, not an oversight. The cell is a fixed ~73dp
+                // third of a 360dp row, so there is no extra width to grow into: measured on
+                // a Pixel 7 at scale 1.3 — ordinary "large text", not an extreme setting —
+                // "120.5k" scaled past the cell and ellipsised to "120.…". A number nobody
+                // can read is not an accessible number. Every label around it still scales
+                // normally; only these three values are pinned.
+                fontSize = run {
+                    val base = when (value.length) {
+                        in 0..5 -> 30f
+                        6 -> 25f
+                        else -> 21f
+                    }
+                    (base / LocalDensity.current.fontScale).sp
                 },
                 letterSpacing = (-0.02).em,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -442,18 +460,23 @@ class HomeActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun StatChip(label: String, value: String) {
+    private fun StatChip(label: String, value: String, modifier: Modifier = Modifier) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.clip(RoundedCornerShape(20.dp))
+            modifier = modifier.clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(12.dp, 7.dp),
         ) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-            Eyebrow(label, size = 10f)
+            // The label takes the weight, so it is the part that gives when the chip is
+            // squeezed. Weighted children are measured from what the unweighted ones leave,
+            // which keeps the number — the only part carrying information — whole: a chip
+            // reading "ACCEPT .." is strictly worse than one reading "ACC… 95%".
+            Eyebrow(label, size = 10f, modifier = Modifier.weight(1f, fill = false))
             Text(value, fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurface)
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
     }
 
@@ -908,13 +931,22 @@ class HomeActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Eyebrow(text: String, size: Float = 11f, tracking: Double = 0.1) {
+    private fun Eyebrow(text: String, size: Float = 11f, tracking: Double = 0.1, modifier: Modifier = Modifier) {
         Text(
             text.uppercase(),
+            modifier = modifier,
             fontFamily = PlexMono,
             fontSize = size.sp,
             letterSpacing = tracking.em,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Same guard as [StatCell], for the same reason. Measured on a Pixel 7 at 360dp
+            // with the font scale at 1.3 — an ordinary "large text" setting, not an extreme
+            // one — the ON-DEVICE chip label broke into "ON-D / EVIC / E". An uppercase
+            // monospaced word has no break opportunity Compose is willing to respect, so
+            // without this it is split mid-word rather than given less room.
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 

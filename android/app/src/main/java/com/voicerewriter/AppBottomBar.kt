@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voicerewriter.ui.MarkCream
@@ -96,6 +97,9 @@ fun AppBottomBar(
                     "Talk", fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.offset(y = (-12).dp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             NavItem(
@@ -133,6 +137,12 @@ private fun NavItem(label: String, selected: Boolean, onClick: () -> Unit, icon:
             label, fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
             color = if (selected) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant,
+            // The column is a fixed 88dp but the label is sp, so the two part company once
+            // the user scales text up: at scale 2.0 "Settings" wrapped to "Setting" / "s".
+            // One line, clipped, is the lesser evil for a nav label.
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
