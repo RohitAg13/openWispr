@@ -81,8 +81,8 @@ data class Settings(
     /** Cloud gate: needs an API key before it can rewrite via a cloud provider. */
     val isConfigured: Boolean get() = apiKey.isNotBlank()
 
-    /** Voice features need a speech-to-text key as well as the LLM key. */
-    val isSttConfigured: Boolean get() = sttKey.isNotBlank()
+    /** Self-hosted transcription servers may authenticate through the network. */
+    val isSttConfigured: Boolean get() = sttProvider == "custom" || sttKey.isNotBlank()
 
     /** Resolved STT endpoint (custom override, else the provider default). */
     val sttEndpointResolved: String

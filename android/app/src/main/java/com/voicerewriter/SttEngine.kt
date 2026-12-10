@@ -37,7 +37,7 @@ object SttEngine {
      * whisper.cpp's initial_prompt. Optional; ignored when blank.
      */
     suspend fun transcribe(settings: Settings, audio: File, biasPrompt: String? = null): String = withContext(Dispatchers.IO) {
-        if (settings.sttKey.isBlank()) {
+        if (!settings.isSttConfigured) {
             throw IllegalStateException("No speech-to-text key set. Open OpenWispr settings.")
         }
         val url = settings.sttEndpointResolved
@@ -55,7 +55,7 @@ object SttEngine {
 
         val request = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer ${settings.sttKey}")
+            .apply { if (settings.sttKey.isNotBlank()) header("Authorization", "Bearer ${settings.sttKey}") }
             .post(body)
             .build()
 

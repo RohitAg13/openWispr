@@ -412,7 +412,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     } else {
                         Divider()
                         Padded {
-                            Label("API key")
+                            Label(if (sttProvider == "custom") "API key (optional)" else "API key")
                             Spacer(Modifier.height(8.dp))
                             KeyField(sttKey, Defaults.STT_PROVIDERS[sttProvider]?.let { keyPlaceholder(sttProvider) } ?: "key") { sttKey = it; persist() }
                             if (sttProvider == "custom") {
