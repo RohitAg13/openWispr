@@ -1,0 +1,8 @@
+Auto-insert stops reporting itself off while it's working.
+
+• Fixed: the permission check misread how Android stores it, so auto-insert claimed to be off on many phones. Thanks Vincent.
+• Numbers on Home no longer break apart, at any text size.
+• The bottom bar stays put on Settings.
+• New: turn off "Capitalize sentences" to keep the case you spoke in.
+• The waveform glides with your voice instead of stepping.
+• Custom transcription servers no longer need an API key.
