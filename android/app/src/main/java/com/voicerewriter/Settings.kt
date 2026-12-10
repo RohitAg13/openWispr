@@ -49,8 +49,10 @@ data class Settings(
     val sttEndpoint: String = "", // only used when sttProvider == "custom"
     val sttKey: String = "",
     val sttModel: String = "",
-    // Dictation language handed to whisper.cpp. Parakeet is English-only, so a non-English
-    // choice also forces the engine over to Whisper — see [OnDeviceStt.resolveModel].
+    // The language you speak while dictating, and the thing that decides which on-device
+    // engine runs: English uses the English-only Parakeet bundle, 24 more European languages
+    // use the multilingual one, and everything else falls back to whisper.cpp. See
+    // [OnDeviceStt.resolveModel], which owns that decision.
     val sttLanguage: String = DictationLanguage.DEFAULT,
     // --- Dictation / rewrite behavior ---
     val defaultMode: String = Defaults.MODE_DICTATE, // "dictate" | "rewrite"

@@ -86,14 +86,14 @@ object LocalParakeetStt {
         return out
     }
 
-    private fun buildRecognizer(context: Context, hotwords: File?): OfflineRecognizer {
+    private fun buildRecognizer(context: Context, hotwords: File?, bundle: ParakeetBundle): OfflineRecognizer {
         val model = OfflineModelConfig(
             transducer = OfflineTransducerModelConfig(
-                encoder = ParakeetModelManager.encoderPath(context),
-                decoder = ParakeetModelManager.decoderPath(context),
-                joiner = ParakeetModelManager.joinerPath(context),
+                encoder = bundle.encoderPath(context),
+                decoder = bundle.decoderPath(context),
+                joiner = bundle.joinerPath(context),
             ),
-            tokens = ParakeetModelManager.tokensPath(context),
+            tokens = bundle.tokensPath(context),
             numThreads = WhisperCpuConfig.preferredThreadCount, // same big-core budget as whisper
             modelType = "nemo_transducer",
             modelingUnit = if (hotwords != null) "bpe" else "",
@@ -111,13 +111,27 @@ object LocalParakeetStt {
     }
 
     /** Transcribe [samples] (16 kHz mono, normalized -1..1). [biasPrompt] is the shared vocab glossary (see class note). */
-    suspend fun transcribe(context: Context, settings: Settings, samples: FloatArray, biasPrompt: String? = null): String {
-        if (!ParakeetModelManager.isReady(context)) {
-            throw IllegalStateException("Parakeet model not downloaded. Open Settings → Voice → Download model.")
+    suspend fun transcribe(
+        context: Context,
+        settings: Settings,
+        samples: FloatArray,
+        biasPrompt: String? = null,
+        bundle: ParakeetBundle = ParakeetModelManager.ENGLISH,
+    ): String {
+        if (!bundle.isReady(context)) {
+            throw IllegalStateException("${bundle.label} not downloaded. Open Settings → Voice → Download model.")
         }
-        val terms = if (settings.parakeetHotwordsExperimental) hotwordsFromBiasPrompt(biasPrompt) else emptyList()
+        // [ParakeetBundle.supportsHotwords] is the second gate: the BPE vocab we ship matches
+        // v2's tokenizer only, so biasing a v3 decode with it would be silently wrong.
+        val terms = if (settings.parakeetHotwordsExperimental && bundle.supportsHotwords) {
+            hotwordsFromBiasPrompt(biasPrompt)
+        } else {
+            emptyList()
+        }
         val hotwords = writeHotwordsFile(context, terms)
-        val key = hotwords?.let { "hotwords:" + terms.joinToString(",") }
+        // The bundle is part of the key: without it a cached v2 recognizer would be handed a
+        // German dictation meant for v3, which decodes to confident nonsense rather than failing.
+        val key = bundle.modelId + (hotwords?.let { ":hotwords:" + terms.joinToString(",") } ?: "")
         val seconds = samples.size / AudioRecorder.SAMPLE_RATE.toFloat()
         val t0 = System.nanoTime()
         val rec = loadLock.withLock {
@@ -125,7 +139,7 @@ object LocalParakeetStt {
             if (cached != null && recognizerKey == key) {
                 cached
             } else {
-                withContext(Dispatchers.IO) { buildRecognizer(context, hotwords) }
+                withContext(Dispatchers.IO) { buildRecognizer(context, hotwords, bundle) }
                     .also { recognizer = it; recognizerKey = key }
             }
         }
@@ -145,20 +159,26 @@ object LocalParakeetStt {
             "LocalParakeetStt",
             "audio=${"%.1f".format(seconds)}s load=${(tLoaded - t0) / 1_000_000}ms " +
                 "infer=${(tDone - tLoaded) / 1_000_000}ms threads=${WhisperCpuConfig.preferredThreadCount} " +
-                "hotwords=${terms.size}",
+                "model=${bundle.modelId} hotwords=${terms.size}",
         )
         return text.trim()
     }
 
     /** Preload the recognizer ahead of the first dictation (e.g. on service start). Best-effort, greedy-only (no vocab yet at this point). */
     @Suppress("UNUSED_PARAMETER")
-    suspend fun warm(context: Context, biasPrompt: String? = null) {
-        if (!ParakeetModelManager.isReady(context)) return
+    suspend fun warm(
+        context: Context,
+        biasPrompt: String? = null,
+        bundle: ParakeetBundle = ParakeetModelManager.ENGLISH,
+    ) {
+        if (!bundle.isReady(context)) return
         loadLock.withLock {
-            if (recognizer != null) return
+            // Only skip if what's cached is this bundle's greedy recognizer; a warm for v3 must
+            // not be satisfied by a loaded v2.
+            if (recognizer != null && recognizerKey == bundle.modelId) return
             val t0 = System.nanoTime()
-            recognizer = withContext(Dispatchers.IO) { buildRecognizer(context, hotwords = null) }
-            recognizerKey = null
+            recognizer = withContext(Dispatchers.IO) { buildRecognizer(context, hotwords = null, bundle = bundle) }
+            recognizerKey = bundle.modelId
             Log.i("LocalParakeetStt", "warm load=${(System.nanoTime() - t0) / 1_000_000}ms")
         }
     }

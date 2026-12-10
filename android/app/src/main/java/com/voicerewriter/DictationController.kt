@@ -485,7 +485,10 @@ class DictationController(
         }
         if (OnDeviceStt.isReady(appContext, settings.sttModel, settings.sttLanguage)) return true
 
-        if (OnDeviceStt.isParakeet(settings.sttModel)) ParakeetModelManager.ensureDownloading(appContext)
+        // Resolved through the language, not read off sttModel: a German user with "parakeet"
+        // stored is waiting on the multilingual bundle, and kicking off the English one would
+        // download 631MB that this dictation will never use.
+        OnDeviceStt.parakeetBundle(settings.sttModel, settings.sttLanguage)?.ensureDownloading(appContext)
         _error.value = null
         _stage.value = Stage.WAITING_MODEL
         scope.launch {
