@@ -165,7 +165,10 @@ class BubbleView(context: Context) : View(context) {
             if (field == value) return
             field = value
             enteredAt = SystemClock.uptimeMillis()
-            if (value == State.LISTENING) resetBars()
+            if (value == State.LISTENING) {
+                bars.reset()
+                barsSteppedAt = enteredAt
+            }
             invalidate()
         }
 
@@ -183,22 +186,19 @@ class BubbleView(context: Context) : View(context) {
         set(value) { if (field != value) { field = value; invalidate() } }
 
     private var enteredAt = SystemClock.uptimeMillis()
-    private val bars = FloatArray(BAR_COUNT)
+    private val bars = WaveformBars(BAR_COUNT, QUIET_BAR)
+
+    /** When [bars] last eased toward their targets. Listening redraws every frame; see [onDraw]. */
+    private var barsSteppedAt = enteredAt
 
     init {
         // See "Why a software layer" above.
         setLayerType(LAYER_TYPE_SOFTWARE, null)
-        resetBars()
-    }
-
-    /** The resting waveform from the design, so the pill never opens on a flat line. */
-    private fun resetBars() {
-        val rest = floatArrayOf(0.40f, 0.73f, 1.00f, 0.67f, 0.87f, 0.47f)
-        for (i in 0 until BAR_COUNT) bars[i] = rest[i]
     }
 
     /**
-     * Push a fresh microphone amplitude (0..32767); shifts the bars left.
+     * Push a fresh microphone amplitude (0..32767); shifts the bars left. They glide to their
+     * new heights over the next few frames rather than jumping; see [WaveformBars].
      *
      * The floor is deliberately high. A bar shorter than it is wide draws as a circle, so a
      * floor near zero turned a silent room into a row of six evenly spaced dots — which is
@@ -207,9 +207,7 @@ class BubbleView(context: Context) : View(context) {
      * exactly when the user most needs to know the microphone is still open.
      */
     fun pushAmplitude(amplitude: Int) {
-        val norm = AudioRecorder.level(amplitude)
-        for (i in 0 until BAR_COUNT - 1) bars[i] = bars[i + 1]
-        bars[BAR_COUNT - 1] = max(QUIET_BAR, norm)
+        bars.push(AudioRecorder.level(amplitude))
         invalidate()
     }
 
@@ -222,7 +220,13 @@ class BubbleView(context: Context) : View(context) {
         val pad = dp(PAD_DP)
         content.set(pad, pad, width - pad, height - pad)
         if (content.isEmpty) return
-        val t = (SystemClock.uptimeMillis() - enteredAt) / 1000f
+        val now = SystemClock.uptimeMillis()
+        val t = (now - enteredAt) / 1000f
+        if (state == State.LISTENING) {
+            // Ease the bars every frame, not every reading — see [WaveformBars].
+            bars.step(now - barsSteppedAt)
+            barsSteppedAt = now
+        }
 
         when (state) {
             State.IDLE -> drawQuiet(canvas, dimmed = dim)
