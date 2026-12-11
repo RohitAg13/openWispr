@@ -197,17 +197,13 @@ object DeviceFit {
         else -> null
     }
 
-    /** Short label for Settings, where the user is choosing a model themselves. */
-    fun recommendationLabel(
-        context: Context,
-        language: String = Locale.getDefault().language,
-    ): String {
-        val plan = plan(context, language)
-        val ramGb = totalRamBytes(context).toDouble() / GIB
-        val ram = if (ramGb > 0) String.format("%.1fGB RAM", ramGb) else "unknown RAM"
-        val stt = plan.parakeetBundle?.label ?: WhisperModelManager.model(plan.sttModel).label
-        return "This device: $ram — recommended: $stt"
-    }
+    /**
+     * Total RAM in gigabytes, or null when ActivityManager did not answer. The Settings hint
+     * formats this itself so the sentence can be translated; a prebuilt English string here
+     * could not be.
+     */
+    fun ramGb(context: Context): Double? = totalRamBytes(context).toDouble() / GIB
+
 
     private fun sttFor(tier: Tier, language: String) = when (tier) {
         // Neither bundle hears this language, so a Whisper size is the right download and the

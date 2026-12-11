@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -151,7 +152,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
 
     val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (android.provider.Settings.canDrawOverlays(context)) { SetupUtils.startBubble(context); bubbleOn = true }
-        else Toast.makeText(context, "Permission needed to show the bubble", Toast.LENGTH_SHORT).show()
+        else Toast.makeText(context, context.getString(R.string.perm_overlay_needed), Toast.LENGTH_SHORT).show()
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> notifOn = granted }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> micGranted = granted }
@@ -215,7 +216,13 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
     // which full-size model a phone should start with depends on the language it will hear.
     val fit = remember(sttLanguage) { DeviceFit.plan(context, sttLanguage) }
     val recommendedId = fit.sttModel
-    val deviceHint = remember(sttLanguage) { DeviceFit.recommendationLabel(context, sttLanguage) }
+    val ramGb = remember { DeviceFit.ramGb(context) }
+    val deviceHint = stringResource(
+        R.string.device_hint,
+        if (ramGb != null) stringResource(R.string.ram_label, "%.1f".format(ramGb))
+        else stringResource(R.string.ram_unknown),
+        sttModelName(fit.sttModel),
+    )
 
     // Issue #53: a downloaded model you no longer want. Holds what's pending while the
     // confirmation is up; null when nothing is.
@@ -265,7 +272,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                 else WhisperModelManager.download(context, id) { p -> dlProgress = p }
                 sttModel = id; dlId = null; modelsRev++; persist()
             } catch (e: Exception) {
-                dlId = null; Toast.makeText(context, e.message ?: "Download failed", Toast.LENGTH_LONG).show()
+                dlId = null; Toast.makeText(context, e.message ?: context.getString(R.string.toast_download_failed), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -286,7 +293,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             val mb = freed / (1024 * 1024)
             Toast.makeText(
                 context,
-                if (mb > 0) "Deleted ${target.label} — ${mb}MB freed" else "Deleted ${target.label}",
+                if (mb > 0) context.getString(R.string.toast_model_deleted, target.label, mb) else context.getString(R.string.toast_model_deleted_no_size, target.label),
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -299,7 +306,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                 LlmModelManager.download(context, id) { p -> dlProgress = p }
                 provider = "local"; model = id; dlId = null; modelsRev++; persist()
             } catch (e: Exception) {
-                dlId = null; Toast.makeText(context, e.message ?: "Download failed", Toast.LENGTH_LONG).show()
+                dlId = null; Toast.makeText(context, e.message ?: context.getString(R.string.toast_download_failed), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -316,14 +323,14 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             val setupComplete = bubbleOn && a11yEnabled && micGranted
             SetupStatusCard(setupComplete) {
                 if (!setupComplete) {
-                    StatusRow("Microphone", if (micGranted) "On" else "Needed to hear you", micGranted) {
-                        if (!micGranted) PillButton("Enable") { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                    StatusRow(stringResource(R.string.perm_microphone), if (micGranted) stringResource(R.string.state_on) else stringResource(R.string.perm_microphone_sub), micGranted) {
+                        if (!micGranted) PillButton(stringResource(R.string.action_enable)) { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                     }
-                    StatusRow("Floating bubble", if (bubbleOn) "On" else "Tap-to-talk over any app", bubbleOn) {
-                        if (!bubbleOn) PillButton("Enable") { enableBubble() }
+                    StatusRow(stringResource(R.string.perm_bubble), if (bubbleOn) stringResource(R.string.state_on) else stringResource(R.string.perm_bubble_sub), bubbleOn) {
+                        if (!bubbleOn) PillButton(stringResource(R.string.action_enable)) { enableBubble() }
                     }
-                    StatusRow("Auto-insert", if (a11yEnabled) "On" else "Types text into the field you're in", a11yEnabled) {
-                        PillButton(if (a11yEnabled) "Manage" else "Enable") {
+                    StatusRow(stringResource(R.string.perm_autoinsert), if (a11yEnabled) stringResource(R.string.state_on) else stringResource(R.string.perm_autoinsert_sub), a11yEnabled) {
+                        PillButton(if (a11yEnabled) stringResource(R.string.action_manage) else stringResource(R.string.action_enable)) {
                             // Enabling is a first-time grant → show the required disclosure first.
                             // "Manage" (already enabled) goes straight to system settings.
                             if (a11yEnabled) openA11ySettings() else showA11yConsent = true
@@ -372,13 +379,13 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             }
 
             // ---------------- VOICE · TRANSCRIPTION ----------------
-            Section("Voice · transcription") {
+            Section(stringResource(R.string.section_voice)) {
                 Card {
                     Padded {
-                        Label("Engine")
+                        Label(stringResource(R.string.label_engine))
                         Spacer(Modifier.height(12.dp))
                         Segment(
-                            options = listOf("local" to "On-device", "groq" to "Groq", "openai" to "OpenAI", "custom" to "Custom"),
+                            options = listOf("local" to stringResource(R.string.provider_local), "groq" to stringResource(R.string.provider_groq), "openai" to stringResource(R.string.provider_openai), "custom" to stringResource(R.string.provider_custom)),
                             selected = sttProvider,
                             onSelect = {
                                 sttProvider = it
@@ -393,7 +400,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     if (sttProvider == "local") {
                         Divider()
                         Padded {
-                            Text("Models download once, then run fully offline.",
+                            Text(stringResource(R.string.voice_models_note),
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(6.dp))
                             // Which model suits *this* phone, not which is biggest. The list
@@ -419,20 +426,22 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     } else {
                         Divider()
                         Padded {
-                            Label(if (sttProvider == "custom") "API key (optional)" else "API key")
+                            Label(if (sttProvider == "custom") stringResource(R.string.field_api_key_optional) else stringResource(R.string.field_api_key))
                             Spacer(Modifier.height(8.dp))
                             KeyField(sttKey, Defaults.STT_PROVIDERS[sttProvider]?.let { keyPlaceholder(sttProvider) } ?: "key") { sttKey = it; persist() }
                             if (sttProvider == "custom") {
                                 Spacer(Modifier.height(10.dp))
-                                KeyField(sttEndpoint, "Transcription endpoint URL") { sttEndpoint = it; persist() }
+                                KeyField(sttEndpoint, stringResource(R.string.field_transcription_url)) { sttEndpoint = it; persist() }
                                 Spacer(Modifier.height(10.dp))
-                                KeyField(sttModel, "Model id") { sttModel = it; persist() }
+                                KeyField(sttModel, stringResource(R.string.field_model_id)) { sttModel = it; persist() }
                             }
                             Spacer(Modifier.height(10.dp))
                             InfoNote(buildString {
-                                append("Audio is sent to ")
-                                append(if (sttProvider == "groq") "Groq" else if (sttProvider == "openai") "OpenAI" else "your provider")
-                                append(" for transcription.")
+                                append(context.getString(R.string.voice_audio_sent_to, when (sttProvider) {
+                                    "groq" -> "Groq"
+                                    "openai" -> "OpenAI"
+                                    else -> context.getString(R.string.provider_custom)
+                                }))
                             }) { sttProvider = "local"; persist() }
                         }
                     }
@@ -446,17 +455,17 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                             DictationLanguage.isEnglish(sttLanguage) -> null
                             !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)) -> null
                             ParakeetModelManager.MULTILINGUAL.supports(sttLanguage) ->
-                                "Uses Parakeet multilingual"
+                                context.getString(R.string.voice_uses_parakeet)
                             else ->
-                                "Uses Whisper — Parakeet has no ${DictationLanguage.label(sttLanguage)}"
+                                context.getString(R.string.voice_uses_whisper, DictationLanguage.label(sttLanguage))
                         },
                     ) { pickingLanguage = true }
                     Divider()
-                    ToggleRow("Auto-stop on pause", "End recording when you stop talking", vadAutoStop) { vadAutoStop = it; persist() }
+                    ToggleRow(stringResource(R.string.toggle_auto_stop), stringResource(R.string.toggle_auto_stop_sub), vadAutoStop) { vadAutoStop = it; persist() }
                     Divider()
                     ToggleRow(
-                        "Review before inserting",
-                        "Show the text and wait, instead of typing it straight into the field",
+                        stringResource(R.string.toggle_review),
+                        stringResource(R.string.toggle_review_sub),
                         reviewBeforeInsert,
                     ) { reviewBeforeInsert = it; persist() }
                     // supportsHotwords, not isParakeet: the shipped BPE vocab is v2's, so the
@@ -466,10 +475,8 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     ) {
                         Divider()
                         ToggleRow(
-                            "Vocab-biased decoding (experimental)",
-                            "Tries harder to hit your personal dictionary during transcription, not just after. " +
-                                "Uses a decode mode with a known upstream bug that occasionally returns blank or " +
-                                "wrong text. Leave off unless you're testing it.",
+                            stringResource(R.string.toggle_vocab),
+                            stringResource(R.string.toggle_vocab_sub),
                             parakeetHotwordsExperimental,
                         ) { parakeetHotwordsExperimental = it; persist() }
                     }
@@ -477,20 +484,20 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             }
 
             // ---------------- CLEANUP & POLISH ----------------
-            Section("Cleanup & polish") {
+            Section(stringResource(R.string.section_cleanup)) {
                 Card {
-                    ToggleRow("Smart cleanup", "Fillers, punctuation, numbers, backtracking · on-device, instant", deterministicCleanup) { deterministicCleanup = it; persist() }
+                    ToggleRow(stringResource(R.string.toggle_smart_cleanup), stringResource(R.string.toggle_smart_cleanup_sub), deterministicCleanup) { deterministicCleanup = it; persist() }
                     if (deterministicCleanup) {
                         ToggleRow(
-                            "Capitalize sentences",
-                            "Off keeps the recognizer's own casing — mostly lowercase, with names and places capitalized",
+                            stringResource(R.string.toggle_capitalize),
+                            stringResource(R.string.toggle_capitalize_sub),
                             autoCapitalize,
                         ) { autoCapitalize = it; persist() }
                     }
                     Divider()
                     Padded {
-                        Text("AI polish", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                        Text("An optional model refines the cleaned text.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.label_ai_polish), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(stringResource(R.string.label_ai_polish_sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(12.dp))
                         Segment(
                             options = PolishLevel.entries.map { it.name.lowercase() to it.label },
@@ -500,15 +507,15 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         Spacer(Modifier.height(11.dp))
                         Text(polishLevel.blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
-                        Text("Polish always keeps your words and meaning. It falls back to the clean text if it strays.",
+                        Text(stringResource(R.string.polish_note),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
 
                         if (polishLevel != PolishLevel.OFF) {
                             Spacer(Modifier.height(14.dp))
-                            DisclosureHeader("Advanced polish model", advancedOpen) { advancedOpen = !advancedOpen }
+                            DisclosureHeader(stringResource(R.string.label_advanced_polish), advancedOpen) { advancedOpen = !advancedOpen }
                             AnimatedVisibility(visible = advancedOpen) {
                                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Label("Polish model")
+                                    Label(stringResource(R.string.label_polish_model))
                                     modelsRev
                                     LlmModelManager.MODELS.forEach { m ->
                                         ModelRow(
@@ -522,13 +529,13 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                                     }
                                     Column {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Creativity", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                            Text(stringResource(R.string.label_creativity), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                                             Text("%.1f".format(temperature), style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Slider(value = temperature, onValueChange = { temperature = it }, onValueChangeFinished = { persist() }, valueRange = 0f..1f)
                                     }
-                                    ToggleRowBare("Anti-AI phrasing", antiAI) { antiAI = it; persist() }
-                                    DisclosureHeader("Use a cloud model instead", cloudLlmOpen) { cloudLlmOpen = !cloudLlmOpen }
+                                    ToggleRowBare(stringResource(R.string.label_anti_ai), antiAI) { antiAI = it; persist() }
+                                    DisclosureHeader(stringResource(R.string.toggle_cloud_instead), cloudLlmOpen) { cloudLlmOpen = !cloudLlmOpen }
                                     AnimatedVisibility(visible = cloudLlmOpen) {
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Segment(
@@ -537,9 +544,9 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                                                 onSelect = { p -> provider = p; Defaults.PROVIDERS[p]?.defaultModel?.takeIf { it.isNotEmpty() }?.let { model = it }; persist() },
                                             )
                                             if (provider != "local") {
-                                                if (provider == "custom") KeyField(customEndpoint, "Endpoint URL") { customEndpoint = it; persist() }
-                                                KeyField(model, "Model id") { model = it; persist() }
-                                                KeyField(apiKey, "API key") { apiKey = it; persist() }
+                                                if (provider == "custom") KeyField(customEndpoint, stringResource(R.string.field_endpoint_url)) { customEndpoint = it; persist() }
+                                                KeyField(model, stringResource(R.string.field_model_id)) { model = it; persist() }
+                                                KeyField(apiKey, stringResource(R.string.field_api_key)) { apiKey = it; persist() }
                                             }
                                         }
                                     }
@@ -551,9 +558,9 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             }
 
             // ---------------- BUBBLE ----------------
-            Section("Bubble") {
+            Section(stringResource(R.string.section_bubble)) {
                 Card {
-                    ToggleRow("Show bubble", "The floating tap-to-talk button", bubbleOn) { want ->
+                    ToggleRow(stringResource(R.string.toggle_show_bubble), stringResource(R.string.toggle_show_bubble_sub), bubbleOn) { want ->
                         if (want) enableBubble() else { SetupUtils.stopBubble(context); bubbleOn = false }
                     }
                     Divider()
@@ -562,18 +569,18 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     // reading "on" while the bubble is in fact always visible, which looks like the
                     // setting broke. Say so instead.
                     ToggleRow(
-                        "Only on text fields",
-                        if (bubbleOnlyOnFields && !a11yEnabled) "Needs auto-insert. The bubble stays visible until you turn it back on."
-                        else "Appear only when you can type",
+                        stringResource(R.string.toggle_only_text_fields),
+                        if (bubbleOnlyOnFields && !a11yEnabled) stringResource(R.string.toggle_only_text_fields_sub)
+                        else stringResource(R.string.toggle_appear_when_type),
                         bubbleOnlyOnFields,
                     ) { bubbleOnlyOnFields = it; persist() }
                 }
             }
 
             // ---------------- PRIVACY ----------------
-            Section("Privacy") {
+            Section(stringResource(R.string.section_privacy)) {
                 Card {
-                    ToggleRow("Keep history", "Stored on this device · powers personalization", keepHistory) {
+                    ToggleRow(stringResource(R.string.toggle_keep_history), stringResource(R.string.toggle_keep_history_sub), keepHistory) {
                         keepHistory = it
                         DictationHistory.setKeepHistory(context, it)
                         // "Nothing is saved to disk" has to include the audio, so turning
@@ -583,16 +590,15 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     if (keepHistory) {
                         Divider()
                         Padded {
-                            Label("Keep audio")
+                            Label(stringResource(R.string.toggle_keep_audio))
                             Text(
-                                "Recordings stay on this device so a dictation that fails can be run " +
-                                    "again. Never uploaded.",
+                                stringResource(R.string.toggle_keep_audio_sub),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(11.dp))
                             Segment(
-                                options = listOf("7" to "7 days", "30" to "30 days", "90" to "90 days", "0" to "Forever"),
+                                options = listOf("7" to stringResource(R.string.days_7), "30" to stringResource(R.string.days_30), "90" to stringResource(R.string.days_90), "0" to stringResource(R.string.label_forever)),
                                 selected = audioKeepDays.toString(),
                                 onSelect = { d ->
                                     audioKeepDays = d.toInt()
@@ -602,35 +608,35 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         }
                     }
                     Divider()
-                    NavRow("Clear all data", danger = true, icon = Icons.Default.Delete) {
+                    NavRow(stringResource(R.string.action_clear_all), danger = true, icon = Icons.Default.Delete) {
                         launch {
                             DictationHistory.all(context).forEach { DictationHistory.delete(context, it.id) }
                             PendingAudio.purgeAll(context)
                         }
-                        Toast.makeText(context, "On-device history cleared", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.toast_history_cleared), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
 
             // ---------------- PERSONALIZATION ----------------
-            Section("Personalization") {
+            Section(stringResource(R.string.section_personalization)) {
                 Card {
-                    NavRow("Personal dictionary", "Names & terms you taught it") { context.startActivity(Intent(context, VocabActivity::class.java)) }
+                    NavRow(stringResource(R.string.item_dictionary), stringResource(R.string.item_dictionary_sub)) { context.startActivity(Intent(context, VocabActivity::class.java)) }
                     Divider()
-                    NavRow("Learned from edits", "Corrections it remembered") { context.startActivity(Intent(context, LearnedVocabActivity::class.java)) }
+                    NavRow(stringResource(R.string.item_learned), stringResource(R.string.item_learned_sub)) { context.startActivity(Intent(context, LearnedVocabActivity::class.java)) }
                     Divider()
-                    NavRow("Style memory", "On-device examples · never uploaded") { context.startActivity(Intent(context, StyleMemoryActivity::class.java)) }
+                    NavRow(stringResource(R.string.item_style), stringResource(R.string.item_style_sub)) { context.startActivity(Intent(context, StyleMemoryActivity::class.java)) }
                     Divider()
-                    NavRow("Tone by app", "Email, chat, code, notes") { context.startActivity(Intent(context, AppToneActivity::class.java)) }
+                    NavRow(stringResource(R.string.item_tone), stringResource(R.string.item_tone_sub)) { context.startActivity(Intent(context, AppToneActivity::class.java)) }
                     Divider()
-                    NavRow("Import from contacts", "Matched on-device · never uploaded") { context.startActivity(Intent(context, ContactsImportActivity::class.java)) }
+                    NavRow(stringResource(R.string.item_contacts), stringResource(R.string.item_contacts_sub)) { context.startActivity(Intent(context, ContactsImportActivity::class.java)) }
                 }
             }
 
             // ---------------- RELIABILITY ----------------
-            Section("Reliability") {
+            Section(stringResource(R.string.section_reliability)) {
                 Card {
-                    NavRow("Auto-start helper", "For Samsung, Xiaomi, OnePlus, Oppo") {
+                    NavRow(stringResource(R.string.item_autostart), stringResource(R.string.item_autostart_sub)) {
                         val intent = SetupUtils.oemAutoStartIntents().firstOrNull { it.resolveActivity(context.packageManager) != null }
                             ?: SetupUtils.appInfoIntent(context)
                         runCatching { context.startActivity(intent) }
@@ -644,32 +650,32 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             // Play review, which we can reply to but not ask questions in. Both rows prefill the
             // version/device details and then hand off to the user's own mail app or browser;
             // nothing is transmitted by us.
-            Section("Feedback") {
+            Section(stringResource(R.string.section_feedback)) {
                 Card {
-                    NavRow("Send feedback", "Email us. Ideas, bugs, anything.") {
-                        launchOrNotify(context, Feedback.emailIntent(context), "No email app found. Write to ${Feedback.EMAIL}")
+                    NavRow(stringResource(R.string.item_send_feedback), stringResource(R.string.item_send_feedback_sub)) {
+                        launchOrNotify(context, Feedback.emailIntent(context), context.getString(R.string.toast_no_email, Feedback.EMAIL))
                     }
                     Divider()
-                    NavRow("Report a problem", "Open an issue on GitHub") {
-                        launchOrNotify(context, Feedback.issueIntent(context), "Couldn't open a browser.")
+                    NavRow(stringResource(R.string.item_report), stringResource(R.string.item_report_sub)) {
+                        launchOrNotify(context, Feedback.issueIntent(context), context.getString(R.string.toast_no_browser))
                     }
                     Divider()
-                    NavRow("Rate OpenWispr", "Leave a review on Google Play") {
-                        launchOrNotify(context, Feedback.playListingIntent(context), "Couldn't open Google Play.")
+                    NavRow(stringResource(R.string.item_rate), stringResource(R.string.item_rate_sub)) {
+                        launchOrNotify(context, Feedback.playListingIntent(context), context.getString(R.string.toast_no_play))
                     }
                 }
             }
 
-            Section("General") {
+            Section(stringResource(R.string.section_general)) {
                 Card {
-                    NavRow("Replay onboarding", "Walk through setup again") { context.startActivity(OnboardingActivity.intent(context)) }
+                    NavRow(stringResource(R.string.item_replay), stringResource(R.string.item_replay_sub)) { context.startActivity(OnboardingActivity.intent(context)) }
                     Divider()
                     // remember: this is a binder call into PackageManager, and the version can't
                     // change while the screen is up.
                     val version = remember { appVersion(context) }
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Version", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                        Text("$version · open source", style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.label_version), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.version_line, version), style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -709,9 +715,9 @@ private fun LanguageRow(current: String, engineNote: String?, onClick: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Dictation language", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(stringResource(R.string.dictation_language), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                engineNote ?: "The language you speak while dictating",
+                engineNote ?: stringResource(R.string.dictation_language_sub),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -734,13 +740,11 @@ private fun LanguageRow(current: String, engineNote: String?, onClick: () -> Uni
 private fun LanguageDialog(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Dictation language") },
+        title = { Text(stringResource(R.string.dictation_language)) },
         text = {
             Column {
                 Text(
-                    "Speech is transcribed in this language, never translated. Cleanup rules " +
-                        "(capitalization, filler words, number formatting) are English-only and " +
-                        "are skipped for other languages.",
+                    stringResource(R.string.language_picker_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -759,13 +763,13 @@ private fun LanguageDialog(current: String, onPick: (String) -> Unit, onDismiss:
                                 else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (selected) Badge("Selected", Color(0xFF2E6F4E), Color(0xFFDCEFE2))
+                            if (selected) Badge(stringResource(R.string.lang_selected), Color(0xFF2E6F4E), Color(0xFFDCEFE2))
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_done)) } },
     )
 }
 
@@ -789,18 +793,16 @@ private data class DeletableModel(
 private fun DeleteModelDialog(target: DeletableModel, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete ${target.label}?") },
+        title = { Text(stringResource(R.string.dialog_delete_title, target.label)) },
         text = {
             Text(
-                "This frees ${target.size.removePrefix("~")} on this device. The model stays " +
-                    "available — you can download it again from this screen whenever you want it, " +
-                    "which needs a connection.",
+                stringResource(R.string.dialog_delete_body, target.size.removePrefix("~")),
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Delete", color = Color(0xFFB4502E)) }
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_delete), color = Color(0xFFB4502E)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_keep)) } },
     )
 }
 
@@ -813,26 +815,48 @@ private data class SttModelOption(val id: String, val name: String, val meta: St
  * picked for this phone rather than always on Parakeet. The list itself never shrinks — a
  * budget device can still choose the large model deliberately, it just isn't told to.
  */
+@Composable
+private fun sttModelName(id: String): String {
+    when (id) {
+        ParakeetModelManager.ENGLISH.modelId -> return stringResource(R.string.parakeet_name)
+        ParakeetModelManager.MULTILINGUAL.modelId -> return stringResource(R.string.model_ultra)
+    }
+    return when (id) {
+        "tiny" -> stringResource(R.string.model_tiny)
+        "base" -> stringResource(R.string.model_base)
+        "small" -> stringResource(R.string.model_small)
+        else -> stringResource(R.string.model_hinglish)
+    }
+}
+
+@Composable
 private fun sttModelOptions(recommendedId: String): List<SttModelOption> = buildList {
     // Both Parakeet bundles are listed, and not only so they can be chosen: this table is also
     // what drives the delete flow, so a bundle missing from it would be 631MB the user can see
     // in their storage and cannot reclaim from the app.
     add(
         SttModelOption(
-            ParakeetModelManager.ENGLISH.modelId, "Parakeet",
-            "${ParakeetModelManager.ENGLISH.sizeLabel} · most accurate, English only",
+            ParakeetModelManager.ENGLISH.modelId, stringResource(R.string.parakeet_name),
+            stringResource(R.string.parakeet_meta, ParakeetModelManager.ENGLISH.sizeLabel),
             recommendedId == ParakeetModelManager.ENGLISH.modelId,
         ),
     )
     add(
         SttModelOption(
-            ParakeetModelManager.MULTILINGUAL.modelId, ParakeetModelManager.MULTILINGUAL.label,
-            "${ParakeetModelManager.MULTILINGUAL.sizeLabel} · 25 European languages",
+            ParakeetModelManager.MULTILINGUAL.modelId, stringResource(R.string.model_ultra),
+            stringResource(R.string.model_ultra_meta, ParakeetModelManager.MULTILINGUAL.sizeLabel),
             recommendedId == ParakeetModelManager.MULTILINGUAL.modelId,
         ),
     )
     WhisperModelManager.MODELS.forEach {
-        add(SttModelOption(it.id, it.label, it.sizeLabel, it.id == recommendedId))
+        add(
+            SttModelOption(
+                it.id, sttModelName(it.id),
+                if (it.id == WhisperModelManager.HINGLISH_MODEL) stringResource(R.string.hinglish_meta, it.sizeLabel)
+                else it.sizeLabel,
+                it.id == recommendedId,
+            ),
+        )
     }
 }
 
@@ -850,7 +874,7 @@ private fun HeroHeader() {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_aperture), null, tint = MarkCream, modifier = Modifier.size(40.dp))
-            Text("Settings", color = MarkCream, style = Wordmark)
+            Text(stringResource(R.string.settings_title), color = MarkCream, style = Wordmark)
         }
     }
 }
@@ -900,8 +924,8 @@ private fun SetupStatusCard(complete: Boolean, content: @Composable androidx.com
                 Icon(Icons.Default.Check, null, tint = Color(0xFF3E8E5A), modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(if (complete) "You're all set" else "Finish setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(if (complete) "Microphone · Bubble · Auto-insert all active" else "A couple of quick permissions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (complete) stringResource(R.string.setup_all_set) else stringResource(R.string.setup_finish), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(if (complete) stringResource(R.string.setup_active_all) else stringResource(R.string.setup_permissions), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         content()
@@ -963,27 +987,27 @@ private fun ModelRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    if (recommended) Badge("Recommended", Color(0xFF3E8E5A), Color(0xFFE7F3EA))
+                    if (recommended) Badge(stringResource(R.string.badge_recommended), Color(0xFF3E8E5A), Color(0xFFE7F3EA))
                 }
                 Text(meta, style = MonoEyebrow, fontSize = 11.sp, color = cs.onSurfaceVariant)
             }
             when (state) {
-                "active" -> Badge("Active", Color(0xFF3E8E5A), Color(0xFFE7F3EA))
+                "active" -> Badge(stringResource(R.string.chip_active), Color(0xFF3E8E5A), Color(0xFFE7F3EA))
                 "downloaded" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (onDelete != null) {
                         IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                             Icon(
                                 Icons.Filled.Delete,
-                                contentDescription = "Delete $name",
+                                contentDescription = stringResource(R.string.delete_named, name),
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
                     }
-                    PillOutline("Use", onUse)
+                    PillOutline(stringResource(R.string.action_use), onUse)
                 }
                 "downloading" -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = cs.primary)
-                else -> PillButton("Get", onGet)
+                else -> PillButton(stringResource(R.string.action_get), onGet)
             }
         }
         if (state == "downloading") {
@@ -1047,7 +1071,7 @@ private fun InfoNote(text: String, onSwitch: () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(12.dp)) {
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        Text("Switch to on-device to keep everything private.", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onSwitch() })
+        Text(stringResource(R.string.switch_to_local_note), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onSwitch() })
     }
 }
 
@@ -1106,5 +1130,5 @@ private fun appVersion(context: Context): String = try {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
 } catch (_: Exception) {
     // Can only really happen if the package is being replaced out from under us.
-    "unknown"
+    context.getString(R.string.unknown_value)
 }

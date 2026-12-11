@@ -37,8 +37,18 @@ object DictationLanguage {
      */
     fun deviceDefault(): String = normalize(Locale.getDefault().language)
 
-    fun label(code: String): String =
-        ALL.firstOrNull { it.code == normalize(code) }?.label ?: "English"
+    /**
+     * The language name to show. The table above is English, so the phone own language is asked
+     * for the display name first: an Italian phone reads "inglese" and "hindi", and the picker
+     * is translated for all 100 entries without a second table.
+     */
+    fun label(code: String): String {
+        val c = normalize(code)
+        val fallback = ALL.firstOrNull { it.code == c }?.label ?: "English"
+        val shown = runCatching { Locale.forLanguageTag(c).getDisplayLanguage(Locale.getDefault()) }
+            .getOrNull()
+        return shown?.takeIf { it.isNotBlank() && !it.equals(c, ignoreCase = true) } ?: fallback
+    }
 
     val ALL: List<Lang> = listOf(
         Lang("en", "English"),
