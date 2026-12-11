@@ -49,4 +49,44 @@ class OnDeviceSttLanguageTest {
         // on Whisper because of a bad preference write.
         assertEquals(parakeet, OnDeviceStt.resolveModel(parakeet, "klingon"))
     }
+
+    // ---- Parakeet Ultra: the multilingual bundle ----
+
+    private val ultra = ParakeetModelManager.ULTRA_MODEL_ID
+
+    @Test fun `italian leaves english-only v2 for ultra`() {
+        assertEquals(ultra, OnDeviceStt.resolveModel(parakeet, "it"))
+    }
+
+    @Test fun `italian on ultra stays on ultra`() {
+        assertEquals(ultra, OnDeviceStt.resolveModel(ultra, "it"))
+    }
+
+    @Test fun `english on ultra stays on ultra rather than flipping back to v2`() {
+        // Ultra covers English too; swapping the bundle under the user on a language change
+        // would mean a second 650MB download for nothing.
+        assertEquals(ultra, OnDeviceStt.resolveModel(ultra, "en"))
+    }
+
+    @Test fun `a language outside the 25 still routes to whisper`() {
+        for (lang in listOf("hi", "ar", "zh", "ja")) {
+            val id = OnDeviceStt.resolveModel(parakeet, lang)
+            assertTrue("$lang must not land on any Parakeet bundle", !OnDeviceStt.isParakeet(id))
+            assertTrue(WhisperModelManager.MODELS.any { it.id == id })
+        }
+    }
+
+    @Test fun `every non-english language ultra claims is routed to ultra`() {
+        val spec = ParakeetModelManager.spec(ultra)!!
+        for (lang in spec.languages - "en") {
+            assertEquals("$lang", ultra, OnDeviceStt.resolveModel(parakeet, lang))
+        }
+    }
+
+    @Test fun `an english phone installs v2, an italian one installs ultra`() {
+        assertEquals(parakeet, ParakeetModelManager.forLanguage("en"))
+        assertEquals(ultra, ParakeetModelManager.forLanguage("it"))
+        // Neither bundle hears Hindi, so a full-size install buys nothing and gets no bundle.
+        assertEquals(null, ParakeetModelManager.forLanguage("hi"))
+    }
 }

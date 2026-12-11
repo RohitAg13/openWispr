@@ -247,7 +247,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
     fun sttModelState(id: String): String = when {
         sttModel == id -> "active"
         dlId == id -> "downloading"
-        OnDeviceStt.isReady(context, id, sttLanguage) -> "downloaded"
+        OnDeviceStt.isDownloaded(context, id) -> "downloaded"
         else -> "idle"
     }
     fun llmModelState(id: String): String = when {
@@ -261,7 +261,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         dlId = id; dlProgress = 0f
         launch {
             try {
-                if (OnDeviceStt.isParakeet(id)) ParakeetModelManager.download(context) { p -> dlProgress = p }
+                if (ParakeetModelManager.spec(id) != null) ParakeetModelManager.download(context, id) { p -> dlProgress = p }
                 else WhisperModelManager.download(context, id) { p -> dlProgress = p }
                 sttModel = id; dlId = null; modelsRev++; persist()
             } catch (e: Exception) {
@@ -278,7 +278,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         launch {
             val freed = when (target.kind) {
                 ModelKind.STT ->
-                    if (OnDeviceStt.isParakeet(target.id)) ParakeetModelManager.delete(context)
+                    if (ParakeetModelManager.spec(target.id) != null) ParakeetModelManager.delete(context, target.id)
                     else WhisperModelManager.delete(context, target.id)
                 ModelKind.LLM -> LlmModelManager.delete(context, target.id)
             }
@@ -337,12 +337,11 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     current = sttLanguage,
                     onPick = { code ->
                         sttLanguage = code
-                        // Parakeet cannot do anything but English, so a non-English pick moves the
-                        // selected model too. Doing it here keeps Settings showing the model that
-                        // will actually run, rather than one the router would quietly override.
-                        if (!DictationLanguage.isEnglish(code) && OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel))) {
-                            sttModel = OnDeviceStt.resolveModel(context, sttModel, code)
-                        }
+                        // The language decides which bundle runs (v2 for English, Ultra for the
+                        // other 24, Whisper beyond them). Do it here so Settings shows the model
+                        // that will actually run, rather than one the router would quietly override.
+                        val routed = OnDeviceStt.resolveModel(context, sttModel, code)
+                        if (routed != sttModel) sttModel = routed
                         pickingLanguage = false
                         persist()
                     },
@@ -437,8 +436,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     Divider()
                     LanguageRow(
                         current = sttLanguage,
-                        forcesWhisper = !DictationLanguage.isEnglish(sttLanguage) &&
-                            OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)),
+                        forcesWhisper = !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel, sttLanguage)),
                     ) { pickingLanguage = true }
                     Divider()
                     ToggleRow("Auto-stop on pause", "End recording when you stop talking", vadAutoStop) { vadAutoStop = it; persist() }
@@ -448,7 +446,10 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         "Show the text and wait, instead of typing it straight into the field",
                         reviewBeforeInsert,
                     ) { reviewBeforeInsert = it; persist() }
-                    if (sttProvider == "local" && OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel, sttLanguage))) {
+                    if (sttProvider == "local" && ParakeetModelManager.spec(
+                            OnDeviceStt.resolveModel(sttModel, sttLanguage),
+                        )?.supportsHotwords == true
+                    ) {
                         Divider()
                         ToggleRow(
                             "Vocab-biased decoding (experimental)",
@@ -696,7 +697,7 @@ private fun LanguageRow(current: String, forcesWhisper: Boolean, onClick: () -> 
         Column(Modifier.weight(1f)) {
             Text("Dictation language", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                if (forcesWhisper) "Uses Whisper — Parakeet is English-only"
+                if (forcesWhisper) "Uses Whisper — no on-device model for that language"
                 else "The language you speak while dictating",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -800,13 +801,16 @@ private data class SttModelOption(val id: String, val name: String, val meta: St
  * budget device can still choose the large model deliberately, it just isn't told to.
  */
 private fun sttModelOptions(recommendedId: String): List<SttModelOption> = buildList {
-    add(
-        SttModelOption(
-            ParakeetModelManager.MODEL_ID, "Parakeet",
-            "${ParakeetModelManager.SIZE_LABEL} · most accurate",
-            OnDeviceStt.isParakeet(recommendedId),
-        ),
-    )
+    ParakeetModelManager.SPECS.forEach { spec ->
+        add(
+            SttModelOption(
+                spec.id, spec.label,
+                if (spec.languages.size > 1) "${spec.sizeLabel} · 25 languages"
+                else "${spec.sizeLabel} · English, most accurate",
+                spec.id == recommendedId,
+            ),
+        )
+    }
     WhisperModelManager.MODELS.forEach {
         add(SttModelOption(it.id, it.label, it.sizeLabel, it.id == recommendedId))
     }

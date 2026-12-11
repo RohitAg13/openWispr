@@ -485,7 +485,8 @@ class DictationController(
         }
         if (OnDeviceStt.isReady(appContext, settings.sttModel, settings.sttLanguage)) return true
 
-        if (OnDeviceStt.isParakeet(settings.sttModel)) ParakeetModelManager.ensureDownloading(appContext)
+        val resolved = OnDeviceStt.resolveModel(appContext, settings.sttModel, settings.sttLanguage)
+        if (OnDeviceStt.isParakeet(resolved)) ParakeetModelManager.ensureDownloading(appContext, resolved)
         _error.value = null
         _stage.value = Stage.WAITING_MODEL
         scope.launch {

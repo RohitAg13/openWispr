@@ -443,7 +443,12 @@ class RewriteActivity : ComponentActivity() {
         if (s.sttProvider != "local") return null
         val current = OnDeviceStt.resolveModel(this, s.sttModel, s.sttLanguage)
         if (!OnDeviceStt.isParakeet(current)) {
-            return if (ParakeetModelManager.isReady(this)) ParakeetModelManager.MODEL_ID to "Parakeet" else null
+            // The alternate is whichever Parakeet bundle can hear this language: v2 for English,
+            // Ultra for the other 24, nothing (null) if the language is outside both.
+            val parakeet = OnDeviceStt.resolveModel(ParakeetModelManager.MODEL_ID, s.sttLanguage)
+            if (!OnDeviceStt.isParakeet(parakeet)) return null
+            val spec = ParakeetModelManager.spec(parakeet) ?: return null
+            return if (ParakeetModelManager.isReady(this, spec.id)) spec.id to spec.label else null
         }
         // GENERIC, not MODELS: the alternate engine is a general-purpose fallback, and the
         // Hinglish fine-tune would answer an English dictation in romanized Hindi.
@@ -734,7 +739,12 @@ class RewriteActivity : ComponentActivity() {
                     // spinner and start the moment it lands; only a genuinely stalled or
                     // failed download should reach the error below. Nudge the download too,
                     // in case it hasn't started yet (e.g. this is a resumed process).
-                    if (OnDeviceStt.isParakeet(s.sttModel)) ParakeetModelManager.ensureDownloading(this)
+                    if (OnDeviceStt.isParakeet(s.sttModel)) {
+                        ParakeetModelManager.ensureDownloading(
+                            this,
+                            OnDeviceStt.resolveModel(this, s.sttModel, s.sttLanguage),
+                        )
+                    }
                     error = null
                     stage = Stage.WAITING_MODEL
                     scope.launch {
@@ -866,7 +876,9 @@ class RewriteActivity : ComponentActivity() {
 
             when (stage) {
                 Stage.WAITING_MODEL -> {
-                    val showPct = settings?.sttModel?.let { OnDeviceStt.isParakeet(it) } == true
+                    val showPct = settings?.let {
+                        OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(it.sttModel, it.sttLanguage))
+                    } == true
                     TranscribingRing("Finishing setup")
                     Text(
                         if (showPct) "Your speech model is still downloading (${(parakeetDlPct * 100).toInt()}%). I'll start listening the moment it's ready."

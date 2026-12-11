@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import java.util.Locale
 
 /**
  * Picks the on-device model pair that will actually run on *this* phone, before a single byte
@@ -106,11 +107,11 @@ object DeviceFit {
      * then storage can only push that further down — never up. A device with 8GB of RAM and
      * 400MB free gets the compact pair, because the full one cannot land.
      */
-    fun plan(context: Context): Plan {
+    fun plan(context: Context, language: String = Locale.getDefault().language): Plan {
         val ram = totalRamBytes(context)
         val lowRam = isLowRamDevice(context)
         val free = freeStorageBytes(context)
-        val plan = planFor(ram, lowRam, free)
+        val plan = planFor(ram, lowRam, free, language)
         Log.i(
             "DeviceFit",
             "ram=${ram / (1024 * 1024)}MB lowRam=$lowRam free=${free / (1024 * 1024)}MB " +
@@ -127,8 +128,17 @@ object DeviceFit {
      * @param ramBytes `ActivityManager.MemoryInfo.totalMem`, or 0 when it couldn't be read.
      * @param lowRam Android's own low-RAM device flag.
      * @param freeBytes usable space on the partition the models are written to.
+     * @param language the phone's own language, which decides *which* full-size speech model
+     *   lands: Parakeet on an English phone, Parakeet Ultra on the other 24 languages Ultra
+     *   covers (so a first run does not download 631MB of English-only weights and then route
+     *   every dictation to Whisper). Defaults to English, which is what the tests pin.
      */
-    fun planFor(ramBytes: Long, lowRam: Boolean, freeBytes: Long): Plan {
+    fun planFor(
+        ramBytes: Long,
+        lowRam: Boolean,
+        freeBytes: Long,
+        language: String = DictationLanguage.DEFAULT,
+    ): Plan {
         // ramBytes == 0 means ActivityManager didn't answer. Assume capable rather than
         // punishing a phone for an unreadable service — the storage check still applies.
         val byRam = when {
@@ -143,14 +153,14 @@ object DeviceFit {
         // cannot land a 1GB pair, and finding that out mid-download is the failure this whole
         // object exists to avoid.
         var tier = byRam
-        while (tier != Tier.MINIMAL && bytesFor(tier) + STORAGE_MARGIN_BYTES > freeBytes) {
+        while (tier != Tier.MINIMAL && bytesFor(tier, language) + STORAGE_MARGIN_BYTES > freeBytes) {
             tier = if (tier == Tier.FULL) Tier.COMPACT else Tier.MINIMAL
         }
 
-        val shortBy = (bytesFor(Tier.MINIMAL) + STORAGE_MARGIN_BYTES - freeBytes).coerceAtLeast(0)
+        val shortBy = (bytesFor(Tier.MINIMAL, language) + STORAGE_MARGIN_BYTES - freeBytes).coerceAtLeast(0)
         return Plan(
             tier = tier,
-            sttModel = sttFor(tier),
+            sttModel = sttFor(tier, language),
             llmModel = llmFor(tier),
             ramTier = byRam,
             storageShortMb = shortBy / (1024 * 1024),
@@ -187,13 +197,17 @@ object DeviceFit {
         val plan = plan(context)
         val ramGb = totalRamBytes(context).toDouble() / GIB
         val ram = if (ramGb > 0) String.format("%.1fGB RAM", ramGb) else "unknown RAM"
-        val stt = if (plan.usesParakeet) ParakeetModelManager.LABEL
-        else WhisperModelManager.model(plan.sttModel).label
+        val stt = ParakeetModelManager.spec(plan.sttModel)?.label
+            ?: WhisperModelManager.model(plan.sttModel).label
         return "This device: $ram — recommended: $stt"
     }
 
-    private fun sttFor(tier: Tier) = when (tier) {
-        Tier.FULL -> ParakeetModelManager.MODEL_ID
+    private fun sttFor(tier: Tier, language: String) = when (tier) {
+        // Neither bundle hears this language: a Whisper size is the right download, and the
+        // router would send every dictation there anyway. "small" not DEFAULT_MODEL (tiny):
+        // this tier's phone can hold the biggest multilingual build, and Whisper's non-English
+        // accuracy falls off much faster with size than its English does.
+        Tier.FULL -> ParakeetModelManager.forLanguage(language) ?: "small"
         Tier.COMPACT -> "base"
         Tier.MINIMAL -> "tiny"
     }
@@ -203,13 +217,14 @@ object DeviceFit {
         else -> "gemma3-270m"
     }
 
-    private fun bytesFor(tier: Tier) = sttBytes(sttFor(tier)) + llmBytes(llmFor(tier))
+    private fun bytesFor(tier: Tier, language: String) =
+        sttBytes(sttFor(tier, language)) + llmBytes(llmFor(tier))
 
     // Approximate download sizes, matching the sizeLabel strings the model registries already
     // show the user. Only ever used for a "will this fit" comparison against free space, so
     // being a few MB out is harmless — being wrong by a tier is not.
     private fun sttBytes(id: String): Long = when {
-        OnDeviceStt.isParakeet(id) -> 631L * 1024 * 1024
+        ParakeetModelManager.spec(id) != null -> ParakeetModelManager.spec(id)!!.approxBytes
         id == "small" -> 488L * 1024 * 1024
         id == "base" -> 142L * 1024 * 1024
         else -> 75L * 1024 * 1024

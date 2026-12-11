@@ -290,7 +290,7 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
     // first and alone: it's the only model the first dictation needs, and making it share
     // bandwidth with the polish model just pushes back the moment the user can actually talk.
     LaunchedEffect(Unit) {
-        if (fit.usesParakeet) ParakeetModelManager.ensureDownloading(ctx)
+        if (fit.usesParakeet) ParakeetModelManager.ensureDownloading(ctx, fit.sttModel)
         else WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
     }
     LaunchedEffect(dl) {
@@ -328,7 +328,7 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
                     1 -> PrivacyStep(
                         dl = dl, dlPct = dlPct, dlError = dlError, fitNote = fitNote,
                         onRetry = {
-                            if (fit.usesParakeet) ParakeetModelManager.ensureDownloading(ctx)
+                            if (fit.usesParakeet) ParakeetModelManager.ensureDownloading(ctx, fit.sttModel)
                             else WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
                         },
                         onNext = { next() },

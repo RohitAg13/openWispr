@@ -24,6 +24,9 @@ android {
             // all ship arm64-v8a. Restricting here keeps the APK from bundling unused ABIs
             // (sherpa ships armeabi-v7a/x86/x86_64 too).
             abiFilters += "arm64-v8a"
+            // ponytail: -PemuAbi adds x86_64 so the debug build runs on a host emulator;
+            // normal and release builds stay arm64-only.
+            if (project.hasProperty("emuAbi")) abiFilters += "x86_64"
         }
     }
 
