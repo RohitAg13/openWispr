@@ -1,0 +1,5 @@
+Dictate in 25 European languages, entirely on your phone.
+
+• New: German, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish and 17 more now work with the on-device model — no internet, no API key. Set yours in Settings → Voice.
+• English is untouched and still uses the model that's most accurate for it.
+• Already have the English model? It stays put. Nothing re-downloads unless you pick another language.
