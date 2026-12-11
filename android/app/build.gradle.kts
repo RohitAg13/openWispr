@@ -19,6 +19,10 @@ android {
         // Kept in step with the git tag and macOS MARKETING_VERSION from 1.1.0 on; before this
         // release the three drifted apart (Android 1.0.1 / tag v0.2.1 / macOS 0.2.1).
         versionName = "1.7.0"
+        // Decoding is the one thing unit tests can never cover: sherpa-onnx ships arm64 .so
+        // files, so a JVM test can only ever check our routing logic, never that a model
+        // bundle actually loads and produces text. That needs a real device.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Device is arm64; the whisper/llm/mlc4j native libs and the sherpa-onnx AAR
             // all ship arm64-v8a. Restricting here keeps the APK from bundling unused ABIs
@@ -114,6 +118,9 @@ dependencies {
     // android.jar version into silent nulls, which would make a JSON round-trip test pass
     // while proving nothing.
     testImplementation("org.json:json:20240303")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 
     implementation(project(":lib")) // on-device whisper.cpp
     implementation(project(":llm")) // on-device llama.cpp (ARM aichat)
