@@ -3,4 +3,60 @@
     <!-- Shown in the text-selection floating toolbar. Keep it short. -->
     <string name="process_text_label">OpenWispr</string>
     <string name="accessibility_description">Lets OpenWispr show the dictation bubble when you tap a text field, and type dictated and rewritten text directly into it.</string>
+
+    <!-- Bottom navigation. Keep short: it sits under a 12sp label at scale 2.0. -->
+    <string name="nav_home">Home</string>
+    <string name="nav_talk">Talk</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="home_ready">Ready</string>
+    <string name="stat_words">Words</string>
+    <string name="stat_saved">Saved</string>
+    <string name="stat_streak">Streak</string>
+    <string name="chip_accept">Accept</string>
+    <string name="chip_on_device">On-device</string>
+    <string name="home_recent">Recent</string>
+    <string name="home_unfinished">Unfinished</string>
+    <string name="home_show_fewer">Show fewer</string>
+    <string name="home_see_all">See all %1$d</string>
+    <string name="home_unfinished_one">This didn\'t finish transcribing. The audio is still on this device.</string>
+    <string name="home_unfinished_many">These didn\'t finish transcribing. The audio is still on this device.</string>
+    <string name="home_no_history">No history yet</string>
+    <string name="home_no_history_body">Your dictations will appear here.</string>
+    <string name="home_history_off">History is off</string>
+    <string name="home_history_off_body">Nothing is saved to disk. Tap to turn it on in Settings.</string>
+    <string name="home_words_count">%1$d words</string>
+    <string name="home_on_device_chip">on-device</string>
+    <string name="home_dictation_fallback">Dictation</string>
+    <string name="home_recording_meta">%1$s · %2$s · audio saved</string>
+
+    <!-- Home actions and toasts -->
+    <string name="action_edit">Edit</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_teach">Teach</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_set">Set</string>
+    <string name="action_add_another">+ Add another</string>
+    <string name="toast_recording_deleted">Recording deleted</string>
+    <string name="toast_copied">Copied to clipboard</string>
+    <string name="toast_saved_learned">Saved &amp; learned</string>
+    <string name="toast_dictation_deleted">Dictation deleted</string>
+    <string name="toast_correction_saved">Correction saved</string>
+    <string name="toast_corrections_saved">%1$d corrections saved</string>
+
+    <!-- Teach-a-correction sheet -->
+    <string name="teach_one">Teach a correction</string>
+    <string name="teach_many">Teach corrections</string>
+    <string name="teach_when_i_say">When I say</string>
+    <string name="teach_write">Write</string>
+    <string name="edit_full_text">Edit full text</string>
+    <string name="tap_word_to_fix">Tap a word to fix it</string>
+    <string name="fix_words">Fix words</string>
+    <string name="seg_before">Before</string>
+    <string name="seg_after">After</string>
 </resources>

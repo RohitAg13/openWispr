@@ -1,0 +1,57 @@
+<resources>
+    <string name="app_name">OpenWispr</string>
+    <string name="process_text_label">OpenWispr</string>
+    <string name="accessibility_description">Permite a OpenWispr mostrar la burbuja de dictado cuando tocas un campo de texto y escribir en él el texto dictado o reescrito.</string>
+
+    <string name="nav_home">Inicio</string>
+    <string name="nav_talk">Hablar</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <string name="home_ready">Listo</string>
+    <string name="stat_words">Palabras</string>
+    <string name="stat_saved">Ahorrado</string>
+    <string name="stat_streak">Racha</string>
+    <string name="chip_accept">Aceptadas</string>
+    <string name="chip_on_device">En el dispositivo</string>
+    <string name="home_recent">Recientes</string>
+    <string name="home_unfinished">Sin terminar</string>
+    <string name="home_show_fewer">Mostrar menos</string>
+    <string name="home_see_all">Ver todo (%1$d)</string>
+    <string name="home_unfinished_one">Esta transcripción no terminó. El audio sigue en este dispositivo.</string>
+    <string name="home_unfinished_many">Estas transcripciones no terminaron. El audio sigue en este dispositivo.</string>
+    <string name="home_no_history">Aún no hay historial</string>
+    <string name="home_no_history_body">Tus dictados aparecerán aquí.</string>
+    <string name="home_history_off">Historial desactivado</string>
+    <string name="home_history_off_body">No se guarda nada en el disco. Toca para activarlo en Ajustes.</string>
+    <string name="home_words_count">%1$d palabras</string>
+    <string name="home_on_device_chip">en el dispositivo</string>
+    <string name="home_dictation_fallback">Dictado</string>
+    <string name="home_recording_meta">%1$s · %2$s · audio guardado</string>
+
+    <string name="action_edit">Editar</string>
+    <string name="action_copy">Copiar</string>
+    <string name="action_teach">Enseñar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_remove">Quitar</string>
+    <string name="action_set">Fijar</string>
+    <string name="action_add_another">+ Añadir otra</string>
+    <string name="toast_recording_deleted">Grabación eliminada</string>
+    <string name="toast_copied">Copiado al portapapeles</string>
+    <string name="toast_saved_learned">Guardado y aprendido</string>
+    <string name="toast_dictation_deleted">Dictado eliminado</string>
+    <string name="toast_correction_saved">Corrección guardada</string>
+    <string name="toast_corrections_saved">%1$d correcciones guardadas</string>
+
+    <string name="teach_one">Enseñar una corrección</string>
+    <string name="teach_many">Enseñar correcciones</string>
+    <string name="teach_when_i_say">Cuando digo</string>
+    <string name="teach_write">Escribe</string>
+    <string name="edit_full_text">Editar todo el texto</string>
+    <string name="tap_word_to_fix">Toca una palabra para corregirla</string>
+    <string name="fix_words">Corregir palabras</string>
+    <string name="seg_before">Antes</string>
+    <string name="seg_after">Después</string>
+</resources>

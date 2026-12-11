@@ -1,0 +1,57 @@
+<resources>
+    <string name="app_name">OpenWispr</string>
+    <string name="process_text_label">OpenWispr</string>
+    <string name="accessibility_description">Consente a OpenWispr di mostrare la bolla di dettatura quando tocchi un campo di testo e di scrivere lì il testo dettato o riscritto.</string>
+
+    <string name="nav_home">Home</string>
+    <string name="nav_talk">Parla</string>
+    <string name="nav_settings">Impostazioni</string>
+
+    <string name="home_ready">Pronto</string>
+    <string name="stat_words">Parole</string>
+    <string name="stat_saved">Risparmio</string>
+    <string name="stat_streak">Serie</string>
+    <string name="chip_accept">Accettate</string>
+    <string name="chip_on_device">Sul dispositivo</string>
+    <string name="home_recent">Recenti</string>
+    <string name="home_unfinished">Incomplete</string>
+    <string name="home_show_fewer">Mostra meno</string>
+    <string name="home_see_all">Vedi tutte (%1$d)</string>
+    <string name="home_unfinished_one">Questa trascrizione non è terminata. L\'audio è ancora su questo dispositivo.</string>
+    <string name="home_unfinished_many">Queste trascrizioni non sono terminate. L\'audio è ancora su questo dispositivo.</string>
+    <string name="home_no_history">Ancora nessuna cronologia</string>
+    <string name="home_no_history_body">Le tue dettature appariranno qui.</string>
+    <string name="home_history_off">Cronologia disattivata</string>
+    <string name="home_history_off_body">Niente viene salvato sul disco. Tocca per attivarla nelle Impostazioni.</string>
+    <string name="home_words_count">%1$d parole</string>
+    <string name="home_on_device_chip">sul dispositivo</string>
+    <string name="home_dictation_fallback">Dettatura</string>
+    <string name="home_recording_meta">%1$s · %2$s · audio salvato</string>
+
+    <string name="action_edit">Modifica</string>
+    <string name="action_copy">Copia</string>
+    <string name="action_teach">Insegna</string>
+    <string name="action_delete">Elimina</string>
+    <string name="action_retry">Riprova</string>
+    <string name="action_save">Salva</string>
+    <string name="action_cancel">Annulla</string>
+    <string name="action_remove">Rimuovi</string>
+    <string name="action_set">Imposta</string>
+    <string name="action_add_another">+ Aggiungine un\'altra</string>
+    <string name="toast_recording_deleted">Registrazione eliminata</string>
+    <string name="toast_copied">Copiato negli appunti</string>
+    <string name="toast_saved_learned">Salvato e imparato</string>
+    <string name="toast_dictation_deleted">Dettatura eliminata</string>
+    <string name="toast_correction_saved">Correzione salvata</string>
+    <string name="toast_corrections_saved">%1$d correzioni salvate</string>
+
+    <string name="teach_one">Insegna una correzione</string>
+    <string name="teach_many">Insegna correzioni</string>
+    <string name="teach_when_i_say">Quando dico</string>
+    <string name="teach_write">Scrivi</string>
+    <string name="edit_full_text">Modifica il testo intero</string>
+    <string name="tap_word_to_fix">Tocca una parola per correggerla</string>
+    <string name="fix_words">Correggi parole</string>
+    <string name="seg_before">Prima</string>
+    <string name="seg_after">Dopo</string>
+</resources>
