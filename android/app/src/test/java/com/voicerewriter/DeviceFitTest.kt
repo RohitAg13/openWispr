@@ -17,8 +17,12 @@ class DeviceFitTest {
     private val gib = 1024L * 1024L * 1024L
     private val roomy = 8 * gib
 
-    private fun plan(ramGb: Double, lowRam: Boolean = false, freeBytes: Long = roomy) =
-        DeviceFit.planFor((ramGb * gib).toLong(), lowRam, freeBytes)
+    private fun plan(
+        ramGb: Double,
+        lowRam: Boolean = false,
+        freeBytes: Long = roomy,
+        language: String = "en",
+    ) = DeviceFit.planFor((ramGb * gib).toLong(), lowRam, freeBytes, language)
 
     @Test
     fun `a flagship gets the full pair`() {
@@ -67,6 +71,25 @@ class DeviceFitTest {
         // RAM was never the problem here, and the copy has to be able to say so.
         assertEquals(DeviceFit.Tier.FULL, p.ramTier)
         assertEquals(0, p.storageShortMb)
+    }
+
+    @Test
+    fun `a flagship in a language no Parakeet bundle hears gets the big whisper, not tiny`() {
+        // Ultra covers Italian-like cases, so that phone still gets a 650MB transducer. Hindi is
+        // outside both bundles; the fallback must be the same size class the tier earns, not the
+        // smallest Whisper just because Parakeet could not answer.
+        assertEquals("small", plan(7.4, language = "hi").sttModel)
+    }
+
+    @Test
+    fun `a flagship downloads the model its language can actually use`() {
+        assertEquals(ParakeetModelManager.ENGLISH.modelId, plan(7.4, language = "en").sttModel)
+        assertEquals(
+            ParakeetModelManager.MULTILINGUAL.modelId,
+            plan(7.4, language = "it").sttModel,
+        )
+        // The storage check has to see the model that will really download, not v2's.
+        assertEquals(ParakeetModelManager.MULTILINGUAL.modelId, plan(5.6, language = "de").sttModel)
     }
 
     @Test

@@ -211,12 +211,11 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
 
     if (!loaded) return
 
-    // Device-fit inputs for the on-device model list below. Computed once per screen: reading
-    // ActivityManager and free space on every recomposition would be wasteful, and neither
-    // answer changes while Settings is open.
-    val fit = remember { DeviceFit.plan(context) }
+    // Device-fit inputs for the on-device model list below. Keyed on the dictation language:
+    // which full-size model a phone should start with depends on the language it will hear.
+    val fit = remember(sttLanguage) { DeviceFit.plan(context, sttLanguage) }
     val recommendedId = fit.sttModel
-    val deviceHint = remember { DeviceFit.recommendationLabel(context) }
+    val deviceHint = remember(sttLanguage) { DeviceFit.recommendationLabel(context, sttLanguage) }
 
     // Issue #53: a downloaded model you no longer want. Holds what's pending while the
     // confirmation is up; null when nothing is.
@@ -247,7 +246,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
     fun sttModelState(id: String): String = when {
         sttModel == id -> "active"
         dlId == id -> "downloading"
-        OnDeviceStt.isReady(context, id, sttLanguage) -> "downloaded"
+        OnDeviceStt.isDownloaded(context, id) -> "downloaded"
         else -> "idle"
     }
     fun llmModelState(id: String): String = when {
@@ -827,7 +826,7 @@ private fun sttModelOptions(recommendedId: String): List<SttModelOption> = build
     )
     add(
         SttModelOption(
-            ParakeetModelManager.MULTILINGUAL.modelId, "Parakeet multilingual",
+            ParakeetModelManager.MULTILINGUAL.modelId, ParakeetModelManager.MULTILINGUAL.label,
             "${ParakeetModelManager.MULTILINGUAL.sizeLabel} · 25 European languages",
             recommendedId == ParakeetModelManager.MULTILINGUAL.modelId,
         ),

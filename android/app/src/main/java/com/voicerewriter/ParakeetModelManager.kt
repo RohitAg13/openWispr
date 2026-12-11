@@ -17,10 +17,10 @@ import java.io.File
  * tokens.txt) living in their own directory under `filesDir/models/`.
  *
  * There are two of these — see [ParakeetModelManager.ENGLISH] and
- * [ParakeetModelManager.MULTILINGUAL] — because NVIDIA's v3 is not a free upgrade over v2. It
- * adds 24 languages and *loses* a little English accuracy, so which one a user wants depends
- * entirely on what they dictate. Rather than pick a winner on their behalf, the engine routing
- * in [OnDeviceStt.resolveModel] sends English to v2 and the other 24 to v3.
+ * [ParakeetModelManager.MULTILINGUAL] — because the 25-language bundle is not a free upgrade
+ * over v2 for English, and English is where most dictation happens. Rather than pick a winner
+ * on the user's behalf, the engine routing in [OnDeviceStt.resolveModel] sends English to v2 and
+ * the other 24 languages to the multilingual bundle.
  *
  * Each instance owns its own directory and its own download state, so the two never collide and
  * a user who switches language downloads the second bundle without disturbing the first.
@@ -183,12 +183,13 @@ object ParakeetModelManager {
     internal const val MIN_ENCODER_BYTES = 400L * 1024 * 1024
 
     /**
-     * The 25 languages parakeet-tdt-0.6b-v3 is trained on, from the model card's own `language:`
-     * list rather than from the "25 European languages" prose — the two could drift and only the
-     * list is checkable. Codes are whisper.cpp's, which [DictationLanguage] also uses, so a
-     * value here can be compared directly against [Settings.sttLanguage].
+     * The 25 languages Parakeet Ultra is trained on. Ultra is a post-train of NVIDIA's
+     * parakeet-tdt-0.6b-v3, so this is v3's own `language:` list from its model card rather
+     * than the "25 European languages" prose — the two could drift and only the list is
+     * checkable. Codes are whisper.cpp's, which [DictationLanguage] also uses, so a value here
+     * can be compared directly against [Settings.sttLanguage].
      */
-    val V3_LANGUAGES: Set<String> = setOf(
+    val MULTILINGUAL_LANGUAGES: Set<String> = setOf(
         "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu",
         "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk",
     )
@@ -204,14 +205,19 @@ object ParakeetModelManager {
         supportsHotwords = true,
     )
 
-    /** v3: 25 European languages, auto-detected from the audio. */
+    /**
+     * Parakeet Ultra: 25 European languages in one bundle. Moondream's post-train of NVIDIA's
+     * v3, same architecture and tokenizer, better on every benchmark group they published
+     * (FLEURS 11.62 -> 9.55 WER, Italian 2.61 -> 2.00). The dir and id are new rather than
+     * reusing v3's, because the weights behind them are not the same model.
+     */
     val MULTILINGUAL = ParakeetBundle(
-        modelId = "parakeet-ml",
-        label = "Parakeet multilingual (25 European languages)",
-        sizeLabel = "~631MB",
-        repo = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-        dirName = "parakeet-v3",
-        languages = V3_LANGUAGES,
+        modelId = "parakeet-ultra",
+        label = "Parakeet Ultra (25 European languages)",
+        sizeLabel = "~650MB",
+        repo = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+        dirName = "parakeet-ultra",
+        languages = MULTILINGUAL_LANGUAGES,
         supportsHotwords = false,
     )
 
@@ -230,7 +236,7 @@ object ParakeetModelManager {
     /**
      * The best bundle for a dictation language, or null if Parakeet cannot serve it at all (in
      * which case the caller falls back to Whisper). English prefers v2 for the accuracy; every
-     * other language v3 supports gets v3.
+     * other language Ultra supports gets Ultra.
      */
     fun forLanguage(language: String): ParakeetBundle? {
         val code = DictationLanguage.normalize(language)
