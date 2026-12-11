@@ -32,6 +32,36 @@ class OpenWisprAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "OpenWisprA11y"
 
+        /**
+         * How long to leave our text on the clipboard before putting the user's own clip back.
+         *
+         * ACTION_PASTE completes inline in a TextView, so in principle this could be zero. The
+         * margin is for the fields that need the fallback in the first place: WebView and
+         * Compose editors handle the action on their own queue, and restoring before the paste
+         * lands would hand the field the user's old clip instead of the dictation — turning a
+         * clipboard annoyance into a wrong insert, which is far worse. A second of the
+         * dictation sitting on the clipboard is the cheaper side of that trade.
+         */
+        private const val CLIPBOARD_RESTORE_DELAY_MS = 1000L
+
+        /**
+         * Whether the clip we saved before pasting should go back on the clipboard.
+         *
+         * @param current what the clipboard holds now, or null if it can no longer be read
+         * @param ours    the dictation we put there
+         *
+         * Restores when the clipboard still holds our dictation (the expected case), and also
+         * when it can't be read: an unreadable clipboard here means the read permission went
+         * away after we used it a moment ago, not that the user changed anything, so the
+         * useful default is to put their clip back.
+         *
+         * Declines only when something *else* is on the clipboard, which means the user copied
+         * in the window between the paste and now. Their copy is newer than our snapshot, and
+         * overwriting it would be this same bug pointing the other way.
+         */
+        internal fun shouldRestoreClipboard(current: String?, ours: String): Boolean =
+            current == null || current == ours
+
         @Volatile
         private var instance: OpenWisprAccessibilityService? = null
 
@@ -63,14 +93,17 @@ class OpenWisprAccessibilityService : AccessibilityService() {
         val isEnabled: Boolean get() = instance != null
 
         /**
-         * Stage [text] on the clipboard and insert it into the host app's focused
-         * field as soon as that app is back in front. Returns true if the service
-         * is running (so the caller knows auto-insert will be attempted).
-         * Call from the main thread.
+         * Insert [text] into the host app's focused field as soon as that app is
+         * back in front. Returns true if the service is running (so the caller knows
+         * auto-insert will be attempted). Call from the main thread.
+         *
+         * [clipboardBefore] is the user's clipboard as the *caller* saw it, which only
+         * the focused app can read (see RewriteActivity.clipboardSnapshot). Passed in so
+         * the paste fallback can put it back; null just means no restore is possible.
          */
-        fun enqueueInsert(text: String): Boolean {
+        fun enqueueInsert(text: String, clipboardBefore: ClipData? = null): Boolean {
             val svc = instance ?: return false
-            svc.startInsert(text)
+            svc.startInsert(text, clipboardBefore)
             return true
         }
 
@@ -82,7 +115,21 @@ class OpenWisprAccessibilityService : AccessibilityService() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * Separate from [main] purely so the clipboard restore survives: [attemptInsert] clears
+     * main's whole queue the moment an insert lands, which would cancel the restore we just
+     * posted.
+     */
+    private val clip = Handler(Looper.getMainLooper())
     @Volatile private var pendingText: String? = null
+
+    /**
+     * The user's pre-dictation clip, handed to us by the caller that could still read it.
+     * Held only for the length of one insert and never logged — it is the user's own data,
+     * and on this path it is whatever they last copied.
+     */
+    private var savedClip: ClipData? = null
     private val retryDelays = longArrayOf(250, 500, 900, 1400, 2000)
 
     override fun onServiceConnected() {
@@ -191,6 +238,7 @@ class OpenWisprAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         main.removeCallbacks(fieldCheck)
+        clip.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
         // Service gone — focus detection is impossible, so let the bubble show always.
         BubbleService.instance?.refreshGating()
@@ -198,12 +246,13 @@ class OpenWisprAccessibilityService : AccessibilityService() {
 
     // ---------------- insertion ----------------
 
-    private fun startInsert(text: String) {
+    private fun startInsert(text: String, clipboardBefore: ClipData? = null) {
         // Note: we deliberately do NOT stage the clipboard here. The common insert path
         // writes the text straight into the field (ACTION_SET_TEXT) without touching the
         // clipboard, so a successful dictation no longer clobbers what the user had copied.
         // The clipboard is only used as a fallback (see attemptInsert / the give-up branch).
         pendingText = text
+        savedClip = clipboardBefore
         main.removeCallbacksAndMessages(null)
         // Backstop retries in case the focus event doesn't arrive.
         for (delay in retryDelays) main.postDelayed({ attemptInsert() }, delay)
@@ -212,6 +261,9 @@ class OpenWisprAccessibilityService : AccessibilityService() {
             val t = pendingText
             if (t != null) {
                 pendingText = null
+                // No restore on this path: here the clipboard IS the delivery, and taking the
+                // dictation back off it would leave the user with nothing at all.
+                savedClip = null
                 setClipboard(t)
                 // Say what happened. Reaching here means accessibility is running and we still
                 // couldn't find an editable node to write into — which is the normal outcome in
@@ -250,7 +302,7 @@ class OpenWisprAccessibilityService : AccessibilityService() {
             // Worth distinguishing: the paste path leaves the dictation on the clipboard,
             // overwriting whatever the user had copied, and on Android 13+ the system shows
             // its own "Copied" confirmation for it. Both read as success without this.
-            Log.i(TAG, if (viaPaste) "inserted via clipboard paste (clipboard overwritten)"
+            Log.i(TAG, if (viaPaste) "inserted via clipboard paste (restore scheduled)"
                        else "inserted at cursor (clipboard untouched)")
             pendingText = null
             main.removeCallbacksAndMessages(null)
@@ -295,11 +347,82 @@ class OpenWisprAccessibilityService : AccessibilityService() {
         return true
     }
 
-    /** Fallback insert: stage on the clipboard and paste. Honors cursor position, but the
-     *  text is necessarily left on the clipboard (only used when [insertAtCursor] can't). */
+    /**
+     * Fallback insert: stage on the clipboard and paste. Honors the cursor position the app
+     * knows about even when it won't tell us, which is the whole reason this path exists
+     * (only used when [insertAtCursor] can't work out where the cursor is).
+     *
+     * Puts the user's own clip back afterwards. Until this, a dictation that took this path
+     * silently cost the user whatever they had copied — and it did so even when the insert
+     * *succeeded*, which is why it read as "OpenWispr overwrites my clipboard" rather than as
+     * a failure (#111, #100).
+     *
+     * The clip to put back comes from [savedClip], taken by RewriteActivity while it still
+     * had focus, because we cannot read the clipboard from here: Android 10 limits reads to
+     * the focused app and the active IME, which an Android 16 Pixel enforces against this
+     * service (ClipboardAccessTest.a02). [readClipboard] is tried anyway as a fallback — it
+     * works below Android 10, and would start working again if the platform ever relaxed.
+     * With neither, there is nothing to restore and the behavior is what it was before; the
+     * log line says which happened.
+     */
     private fun pasteViaClipboard(node: AccessibilityNodeInfo, text: String): Boolean {
+        val saved = savedClip ?: readClipboard()
         setClipboard(text)
-        return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        // Only once the paste has actually been taken. A refused action means a retry is still
+        // coming (see the retryDelays schedule), and that retry needs the saved clip to still
+        // be here — restoring now would spend it on an insert that never happened and leave the
+        // next attempt's dictation on the clipboard for good.
+        if (pasted && saved != null) {
+            scheduleClipboardRestore(saved, text)
+        } else if (saved == null) {
+            Log.i(TAG, "no clip to restore — the dictation stays on the clipboard")
+        }
+        return pasted
+    }
+
+    /** The user's current clip, or null when Android won't let us read it (see above). */
+    private fun readClipboard(): ClipData? = try {
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        if (cb.hasPrimaryClip()) cb.primaryClip else null
+    } catch (e: Exception) {
+        // SecurityException on some OEM builds rather than a null return.
+        Log.w(TAG, "clipboard read refused", e)
+        null
+    }
+
+    /**
+     * Put [saved] back once the host app has taken [ours] off the clipboard.
+     *
+     * Skips the restore if the clipboard no longer holds [ours]: the user copying something
+     * of their own in the window between the paste and here means the newest clip is theirs,
+     * and putting our older snapshot back over it would be the same bug in reverse.
+     *
+     * That guard only bites below Android 10 — above it the read comes back null and the
+     * restore goes ahead, which is the right default (see [shouldRestoreClipboard]) but does
+     * mean a user who copies something within [CLIPBOARD_RESTORE_DELAY_MS] of a fallback
+     * insert loses it. There is no way to detect that from here; the delay is kept short for
+     * exactly this reason.
+     */
+    private fun scheduleClipboardRestore(saved: ClipData, ours: String) {
+        savedClip = null
+        clip.removeCallbacksAndMessages(null)
+        clip.postDelayed({
+            val current = readClipboard()
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(this)?.toString()
+            if (!shouldRestoreClipboard(current, ours)) {
+                Log.i(TAG, "clipboard changed since the paste — leaving the newer clip")
+                return@postDelayed
+            }
+            try {
+                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(saved)
+                Log.i(TAG, "clipboard restored after paste")
+            } catch (e: Exception) {
+                Log.w(TAG, "clipboard restore failed", e)
+            }
+        }, CLIPBOARD_RESTORE_DELAY_MS)
     }
 
     /** Focused editable node in the active window, only if it's NOT our own app. */
