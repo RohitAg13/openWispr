@@ -261,7 +261,8 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         dlId = id; dlProgress = 0f
         launch {
             try {
-                if (OnDeviceStt.isParakeet(id)) ParakeetModelManager.download(context) { p -> dlProgress = p }
+                val bundle = ParakeetModelManager.forId(id)
+                if (bundle != null) bundle.download(context) { p -> dlProgress = p }
                 else WhisperModelManager.download(context, id) { p -> dlProgress = p }
                 sttModel = id; dlId = null; modelsRev++; persist()
             } catch (e: Exception) {
@@ -278,8 +279,8 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         launch {
             val freed = when (target.kind) {
                 ModelKind.STT ->
-                    if (OnDeviceStt.isParakeet(target.id)) ParakeetModelManager.delete(context)
-                    else WhisperModelManager.delete(context, target.id)
+                    ParakeetModelManager.forId(target.id)?.delete(context)
+                        ?: WhisperModelManager.delete(context, target.id)
                 ModelKind.LLM -> LlmModelManager.delete(context, target.id)
             }
             modelsRev++
@@ -337,9 +338,11 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     current = sttLanguage,
                     onPick = { code ->
                         sttLanguage = code
-                        // Parakeet cannot do anything but English, so a non-English pick moves the
-                        // selected model too. Doing it here keeps Settings showing the model that
-                        // will actually run, rather than one the router would quietly override.
+                        // A non-English pick moves the selected model too, so Settings shows the
+                        // model that will actually run rather than one the router would quietly
+                        // override. Where that lands is now the router's business: one of v3's
+                        // 24 other languages resolves to the multilingual bundle, anything else
+                        // to Whisper.
                         if (!DictationLanguage.isEnglish(code) && OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel))) {
                             sttModel = OnDeviceStt.resolveModel(context, sttModel, code)
                         }
@@ -437,8 +440,17 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     Divider()
                     LanguageRow(
                         current = sttLanguage,
-                        forcesWhisper = !DictationLanguage.isEnglish(sttLanguage) &&
-                            OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)),
+                        // Name the engine the language actually implies. Three outcomes now,
+                        // not two: English stays on the English bundle, 24 more languages get
+                        // the multilingual one, and the rest still fall back to Whisper.
+                        engineNote = when {
+                            DictationLanguage.isEnglish(sttLanguage) -> null
+                            !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)) -> null
+                            ParakeetModelManager.MULTILINGUAL.supports(sttLanguage) ->
+                                "Uses Parakeet multilingual"
+                            else ->
+                                "Uses Whisper — Parakeet has no ${DictationLanguage.label(sttLanguage)}"
+                        },
                     ) { pickingLanguage = true }
                     Divider()
                     ToggleRow("Auto-stop on pause", "End recording when you stop talking", vadAutoStop) { vadAutoStop = it; persist() }
@@ -448,7 +460,11 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         "Show the text and wait, instead of typing it straight into the field",
                         reviewBeforeInsert,
                     ) { reviewBeforeInsert = it; persist() }
-                    if (sttProvider == "local" && OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel, sttLanguage))) {
+                    // supportsHotwords, not isParakeet: the shipped BPE vocab is v2's, so the
+                    // multilingual bundle cannot use this path at all (see [ParakeetBundle]).
+                    if (sttProvider == "local" &&
+                        OnDeviceStt.parakeetBundle(sttModel, sttLanguage)?.supportsHotwords == true
+                    ) {
                         Divider()
                         ToggleRow(
                             "Vocab-biased decoding (experimental)",
@@ -688,7 +704,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
  * saying so is better than letting them wonder why the engine changed under them.
  */
 @Composable
-private fun LanguageRow(current: String, forcesWhisper: Boolean, onClick: () -> Unit) {
+private fun LanguageRow(current: String, engineNote: String?, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -696,8 +712,7 @@ private fun LanguageRow(current: String, forcesWhisper: Boolean, onClick: () -> 
         Column(Modifier.weight(1f)) {
             Text("Dictation language", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                if (forcesWhisper) "Uses Whisper — Parakeet is English-only"
-                else "The language you speak while dictating",
+                engineNote ?: "The language you speak while dictating",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -800,11 +815,21 @@ private data class SttModelOption(val id: String, val name: String, val meta: St
  * budget device can still choose the large model deliberately, it just isn't told to.
  */
 private fun sttModelOptions(recommendedId: String): List<SttModelOption> = buildList {
+    // Both Parakeet bundles are listed, and not only so they can be chosen: this table is also
+    // what drives the delete flow, so a bundle missing from it would be 631MB the user can see
+    // in their storage and cannot reclaim from the app.
     add(
         SttModelOption(
-            ParakeetModelManager.MODEL_ID, "Parakeet",
-            "${ParakeetModelManager.SIZE_LABEL} · most accurate",
-            OnDeviceStt.isParakeet(recommendedId),
+            ParakeetModelManager.ENGLISH.modelId, "Parakeet",
+            "${ParakeetModelManager.ENGLISH.sizeLabel} · most accurate, English only",
+            recommendedId == ParakeetModelManager.ENGLISH.modelId,
+        ),
+    )
+    add(
+        SttModelOption(
+            ParakeetModelManager.MULTILINGUAL.modelId, "Parakeet multilingual",
+            "${ParakeetModelManager.MULTILINGUAL.sizeLabel} · 25 European languages",
+            recommendedId == ParakeetModelManager.MULTILINGUAL.modelId,
         ),
     )
     WhisperModelManager.MODELS.forEach {

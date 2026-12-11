@@ -71,6 +71,9 @@ object DeviceFit {
     ) {
         val usesParakeet: Boolean get() = OnDeviceStt.isParakeet(sttModel)
 
+        /** The Parakeet bundle [sttModel] names, or null when the plan is a Whisper one. */
+        val parakeetBundle: ParakeetBundle? get() = ParakeetModelManager.forId(sttModel)
+
         /** Total weight bytes this plan will pull, for the storage check and for copy. */
         val downloadMb: Long
             get() = (sttBytes(sttModel) + llmBytes(llmModel)) / (1024 * 1024)

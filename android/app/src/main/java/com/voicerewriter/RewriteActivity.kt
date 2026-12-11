@@ -443,7 +443,11 @@ class RewriteActivity : ComponentActivity() {
         if (s.sttProvider != "local") return null
         val current = OnDeviceStt.resolveModel(this, s.sttModel, s.sttLanguage)
         if (!OnDeviceStt.isParakeet(current)) {
-            return if (ParakeetModelManager.isReady(this)) ParakeetModelManager.MODEL_ID to "Parakeet" else null
+            // Only offer a bundle that can actually transcribe this language. Previously this
+            // offered Parakeet to anyone on Whisper, including a Hindi user — whom the
+            // English-only bundle cannot serve at all.
+            val alt = ParakeetModelManager.forLanguage(s.sttLanguage)
+            return if (alt != null && alt.isReady(this)) alt.modelId to "Parakeet" else null
         }
         // GENERIC, not MODELS: the alternate engine is a general-purpose fallback, and the
         // Hinglish fine-tune would answer an English dictation in romanized Hindi.
@@ -460,7 +464,10 @@ class RewriteActivity : ComponentActivity() {
     private fun VoiceSheet() {
         val scope = rememberCoroutineScope()
         val haptics = LocalHapticFeedback.current
-        val parakeetDlPct by ParakeetModelManager.downloadProgress.collectAsState()
+        // Both bundles, because which one this user is waiting on depends on settings that
+        // aren't loaded yet at this point in the composition.
+        val parakeetEnPct by ParakeetModelManager.ENGLISH.downloadProgress.collectAsState()
+        val parakeetMlPct by ParakeetModelManager.MULTILINGUAL.downloadProgress.collectAsState()
 
         var settings by remember { mutableStateOf<Settings?>(null) }
         var stage by remember { mutableStateOf(Stage.IDLE) }
@@ -734,7 +741,7 @@ class RewriteActivity : ComponentActivity() {
                     // spinner and start the moment it lands; only a genuinely stalled or
                     // failed download should reach the error below. Nudge the download too,
                     // in case it hasn't started yet (e.g. this is a resumed process).
-                    if (OnDeviceStt.isParakeet(s.sttModel)) ParakeetModelManager.ensureDownloading(this)
+                    OnDeviceStt.parakeetBundle(s.sttModel, s.sttLanguage)?.ensureDownloading(this)
                     error = null
                     stage = Stage.WAITING_MODEL
                     scope.launch {
@@ -866,7 +873,12 @@ class RewriteActivity : ComponentActivity() {
 
             when (stage) {
                 Stage.WAITING_MODEL -> {
-                    val showPct = settings?.sttModel?.let { OnDeviceStt.isParakeet(it) } == true
+                    val waitingBundle = settings?.let { OnDeviceStt.parakeetBundle(it.sttModel, it.sttLanguage) }
+                    val showPct = waitingBundle != null
+                    val parakeetDlPct = when (waitingBundle) {
+                        ParakeetModelManager.MULTILINGUAL -> parakeetMlPct
+                        else -> parakeetEnPct
+                    }
                     TranscribingRing("Finishing setup")
                     Text(
                         if (showPct) "Your speech model is still downloading (${(parakeetDlPct * 100).toInt()}%). I'll start listening the moment it's ready."

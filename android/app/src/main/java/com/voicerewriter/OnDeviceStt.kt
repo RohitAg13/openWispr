@@ -3,35 +3,51 @@ package com.voicerewriter
 import android.content.Context
 
 /**
- * Routes on-device transcription to the right local engine based on the selected [Settings.sttModel]:
- * the Parakeet transducer (sherpa-onnx) for `"parakeet"`, otherwise whisper.cpp (tiny/base/small).
- * Keeps call sites (RewriteActivity, EvalService, BubbleService) engine-agnostic.
+ * Routes on-device transcription to the right local engine based on the selected
+ * [Settings.sttModel] and [Settings.sttLanguage]: a Parakeet transducer bundle via sherpa-onnx,
+ * otherwise whisper.cpp (tiny/base/small). Keeps call sites (RewriteActivity, DictationController,
+ * EvalService, BubbleService) engine-agnostic.
  */
 object OnDeviceStt {
 
-    fun isParakeet(modelId: String): Boolean = modelId == ParakeetModelManager.MODEL_ID
+    fun isParakeet(modelId: String): Boolean = ParakeetModelManager.forId(modelId) != null
 
     /**
      * Resolve a stored [Settings.sttModel] to a concrete on-device model id. A blank or
      * unrecognized value (e.g. a fresh install, where the field is empty) falls back to the
      * local provider's default — Parakeet — so the recommended engine is used by default.
      *
-     * [language] is the dictation language. Parakeet (NVIDIA TDT 0.6B) is English-only: it has
-     * no Hindi, and no amount of settings will give it one. Rather than let a user pick Hindi
-     * and silently get English-shaped output from an English-only transducer, a non-English
-     * language routes to Whisper, whose ggml builds are multilingual. This is the one place
-     * that decision lives, so every call site (dictation, warm-up, readiness) agrees.
+     * [language] is the dictation language, and when Parakeet is selected it, not the stored
+     * model id, decides which engine actually runs. There are three outcomes:
      *
-     * Whisper's largest downloaded size is preferred, because Whisper's non-English accuracy
-     * falls off much faster than its English does — `tiny` in Hindi is not worth shipping if
-     * `small` is already on disk.
+     *  - **English** -> [ParakeetModelManager.ENGLISH] (v2). English-only, and the best English
+     *    we can run on-device — better than v3, which is why v3 did not simply replace it.
+     *  - **One of v3's other 24 languages** -> [ParakeetModelManager.MULTILINGUAL] (v3). This is
+     *    new: these languages used to fall all the way back to Whisper, which is markedly worse
+     *    on them than v3 is.
+     *  - **Anything else** (Hindi, Arabic, Japanese, Chinese, ...) -> Whisper, whose ggml builds
+     *    are multilingual. No amount of settings will give a Parakeet bundle a language it was
+     *    never trained on, and silently decoding Hindi with a European-language transducer would
+     *    produce confident nonsense.
+     *
+     * Language wins over the stored model id on purpose: it is the explicit statement of what
+     * the user is about to speak, so a user who picked "Parakeet" and then chose German gets the
+     * multilingual bundle without having to understand that there are two.
+     *
+     * Where this falls through to Whisper, Whisper's largest downloaded size is preferred,
+     * because Whisper's non-English accuracy falls off much faster than its English does —
+     * `tiny` in Hindi is not worth shipping if `small` is already on disk.
+     *
+     * This is the one place that decision lives, so every call site (dictation, warm-up,
+     * readiness, download) agrees.
      */
     @JvmOverloads
     fun resolveModel(modelId: String, language: String = DictationLanguage.DEFAULT): String {
         val known = isParakeet(modelId) || WhisperModelManager.MODELS.any { it.id == modelId }
         val id = if (known) modelId else Defaults.STT_PROVIDERS.getValue("local").defaultModel
-        if (DictationLanguage.isEnglish(language) || !isParakeet(id)) return id
-        return WhisperModelManager.DEFAULT_MODEL
+        // An explicit Whisper choice is left alone: whisper.cpp handles every language itself.
+        if (!isParakeet(id)) return id
+        return ParakeetModelManager.forLanguage(language)?.modelId ?: WhisperModelManager.DEFAULT_MODEL
     }
 
     /**
@@ -41,7 +57,10 @@ object OnDeviceStt {
      */
     fun resolveModel(context: Context, modelId: String, language: String): String {
         val id = resolveModel(modelId, language)
-        if (DictationLanguage.isEnglish(language) || !isParakeet(modelId)) return id
+        // A Parakeet bundle is already the right answer for this language; only the Whisper
+        // fallback has sizes to choose between.
+        if (isParakeet(id)) return id
+        if (WhisperModelManager.MODELS.any { it.id == modelId }) return id
         // Biggest-first: GENERIC is ordered tiny -> small, and accuracy tracks size. It excludes
         // the transliterating fine-tunes on purpose: the Hinglish model emits Roman script, so
         // handing it a Tamil or Marathi dictation would produce confident nonsense.
@@ -50,20 +69,29 @@ object OnDeviceStt {
 
     /**
      * Is the engine this user would actually transcribe with downloaded? [language] matters:
-     * a Hindi user with Parakeet selected is really waiting on a Whisper model, and answering
-     * about Parakeet would send them into a dictation that cannot run.
+     * a Hindi user with Parakeet selected is really waiting on a Whisper model, and a German one
+     * is waiting on the multilingual bundle rather than the English one — answering about the
+     * wrong engine would send them into a dictation that cannot run.
      */
     @JvmOverloads
     fun isReady(context: Context, modelId: String, language: String = DictationLanguage.DEFAULT): Boolean =
         resolveModel(context, modelId, language).let { id ->
-            if (isParakeet(id)) ParakeetModelManager.isReady(context)
-            else WhisperModelManager.isReady(context, id)
+            ParakeetModelManager.forId(id)?.isReady(context) ?: WhisperModelManager.isReady(context, id)
         }
+
+    /**
+     * The Parakeet bundle this user's settings would actually run, or null if they resolve to
+     * Whisper. Screens that show download progress need the bundle rather than the id.
+     */
+    @JvmOverloads
+    fun parakeetBundle(modelId: String, language: String = DictationLanguage.DEFAULT): ParakeetBundle? =
+        ParakeetModelManager.forId(resolveModel(modelId, language))
 
     suspend fun transcribe(context: Context, settings: Settings, samples: FloatArray, biasPrompt: String? = null): String {
         val id = resolveModel(context, settings.sttModel, settings.sttLanguage)
         val s = if (id != settings.sttModel) settings.copy(sttModel = id) else settings
-        return if (isParakeet(id)) LocalParakeetStt.transcribe(context, s, samples, biasPrompt)
+        val bundle = ParakeetModelManager.forId(id)
+        return if (bundle != null) LocalParakeetStt.transcribe(context, s, samples, biasPrompt, bundle)
         else LocalWhisperStt.transcribe(context, s, samples, biasPrompt)
     }
 
@@ -74,7 +102,8 @@ object OnDeviceStt {
         biasPrompt: String? = null,
         language: String = DictationLanguage.DEFAULT,
     ) = resolveModel(context, modelId, language).let { id ->
-        if (isParakeet(id)) LocalParakeetStt.warm(context, biasPrompt)
+        val bundle = ParakeetModelManager.forId(id)
+        if (bundle != null) LocalParakeetStt.warm(context, biasPrompt, bundle)
         else LocalWhisperStt.warm(context, id)
     }
 }

@@ -166,9 +166,10 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
     // one completes. This screen just observes and, below, kicks them off. Which speech
     // manager it observes follows [fit]: Parakeet on a phone that can run it, Whisper
     // otherwise.
-    val sttState = if (fit.usesParakeet) ParakeetModelManager.downloadState else WhisperModelManager.downloadState
-    val sttProgress = if (fit.usesParakeet) ParakeetModelManager.downloadProgress else WhisperModelManager.downloadProgress
-    val sttError = if (fit.usesParakeet) ParakeetModelManager.downloadError else WhisperModelManager.downloadError
+    val sttBundle = fit.parakeetBundle
+    val sttState = sttBundle?.downloadState ?: WhisperModelManager.downloadState
+    val sttProgress = sttBundle?.downloadProgress ?: WhisperModelManager.downloadProgress
+    val sttError = sttBundle?.downloadError ?: WhisperModelManager.downloadError
     val dl by sttState.collectAsState()
     val dlPct by sttProgress.collectAsState()
     val dlError by sttError.collectAsState()
@@ -290,7 +291,7 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
     // first and alone: it's the only model the first dictation needs, and making it share
     // bandwidth with the polish model just pushes back the moment the user can actually talk.
     LaunchedEffect(Unit) {
-        if (fit.usesParakeet) ParakeetModelManager.ensureDownloading(ctx)
+        if (sttBundle != null) sttBundle.ensureDownloading(ctx)
         else WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
     }
     LaunchedEffect(dl) {
@@ -328,7 +329,7 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
                     1 -> PrivacyStep(
                         dl = dl, dlPct = dlPct, dlError = dlError, fitNote = fitNote,
                         onRetry = {
-                            if (fit.usesParakeet) ParakeetModelManager.ensureDownloading(ctx)
+                            if (sttBundle != null) sttBundle.ensureDownloading(ctx)
                             else WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
                         },
                         onNext = { next() },

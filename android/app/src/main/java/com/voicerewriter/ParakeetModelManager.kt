@@ -13,54 +13,62 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Manages the on-device NVIDIA Parakeet-TDT-0.6b-v2 (int8) transducer bundle for sherpa-onnx
- * — a faster, more accurate alternative to whisper.cpp (on-device S25 STT p50 ~238ms / p95
- * ~491ms, prose WER below whisper-small). The bundle is four files (encoder/decoder/joiner
- * onnx + tokens.txt); the int8 encoder dominates at ~622MB, so the whole set is ~631MB.
+ * One on-device Parakeet bundle: four sherpa-onnx files (encoder/decoder/joiner int8 onnx +
+ * tokens.txt) living in their own directory under `filesDir/models/`.
  *
- * Same shape as [WhisperModelManager] (download with progress, readiness check) but the model
- * is a directory of files rather than a single ggml blob.
+ * There are two of these — see [ParakeetModelManager.ENGLISH] and
+ * [ParakeetModelManager.MULTILINGUAL] — because NVIDIA's v3 is not a free upgrade over v2. It
+ * adds 24 languages and *loses* a little English accuracy, so which one a user wants depends
+ * entirely on what they dictate. Rather than pick a winner on their behalf, the engine routing
+ * in [OnDeviceStt.resolveModel] sends English to v2 and the other 24 to v3.
+ *
+ * Each instance owns its own directory and its own download state, so the two never collide and
+ * a user who switches language downloads the second bundle without disturbing the first.
  */
-object ParakeetModelManager {
+class ParakeetBundle internal constructor(
+    /** The [Settings.sttModel] value that selects this bundle. */
+    val modelId: String,
+    val label: String,
+    val sizeLabel: String,
+    /** Hugging Face repo holding the sherpa-onnx int8 export. */
+    private val repo: String,
+    /** Directory name under `filesDir/models/`. Must be stable: it is what's already on disk. */
+    private val dirName: String,
+    /**
+     * Dictation languages this bundle can actually transcribe. Picking anything outside this
+     * set has to route elsewhere — the point of the split.
+     */
+    val languages: Set<String>,
+    /**
+     * Whether the sherpa "hotwords" vocab-biasing path can run against this bundle. It needs a
+     * BPE vocab file matching the model's own tokenizer, and the one we ship
+     * (`assets/parakeet_bpe.vocab`) was generated from v2's. v3 uses a different unified
+     * 8,192-token multilingual tokenizer, so that file would be silently wrong for it — wrong
+     * in the worst way, producing plausible nonsense rather than an error. Off until someone
+     * generates and verifies a v3 vocab. See [LocalParakeetStt].
+     */
+    val supportsHotwords: Boolean,
+) {
 
-    const val MODEL_ID = "parakeet"
-    const val LABEL = "Parakeet (fastest + most accurate)"
-    const val SIZE_LABEL = "~631MB"
+    private fun hf(file: String) = "https://huggingface.co/$repo/resolve/main/$file"
 
-    const val ENCODER = "encoder.int8.onnx"
-
-    // Files inside the bundle dir; names match the sherpa-onnx int8 release.
-    private val FILES = listOf(ENCODER, "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
-
-    /** Small files first so the long encoder fetch isn't holding up a usable-looking set. */
-    private val FILES_IN_FETCH_ORDER =
-        listOf("tokens.txt", "decoder.int8.onnx", "joiner.int8.onnx", ENCODER)
-
-    // Encoder is the big one; a floor here catches a truncated file that predates the
-    // downloader's exact-length and checksum verification.
-    private const val MIN_ENCODER_BYTES = 400L * 1024 * 1024
-
-    private fun hf(file: String) =
-        "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/$file"
-
-    /** The bundle's filenames, so cleanup can tell our leftovers from a retired model's. */
-    fun bundleFiles(): List<String> = FILES
-
-    /** Directory holding the bundle: filesDir/models/parakeet/. */
+    /** Directory holding the bundle, e.g. `filesDir/models/parakeet/`. */
     fun modelDir(context: Context): File =
-        File(File(context.filesDir, "models"), MODEL_ID).apply { mkdirs() }
+        File(File(context.filesDir, "models"), dirName).apply { mkdirs() }
 
     fun file(context: Context, name: String): File = File(modelDir(context), name)
 
-    fun encoderPath(context: Context) = file(context, ENCODER).absolutePath
+    fun encoderPath(context: Context) = file(context, ParakeetModelManager.ENCODER).absolutePath
     fun decoderPath(context: Context) = file(context, "decoder.int8.onnx").absolutePath
     fun joinerPath(context: Context) = file(context, "joiner.int8.onnx").absolutePath
     fun tokensPath(context: Context) = file(context, "tokens.txt").absolutePath
 
+    fun supports(language: String): Boolean = DictationLanguage.normalize(language) in languages
+
     fun isReady(context: Context): Boolean {
         val dir = modelDir(context)
-        if (FILES.any { !File(dir, it).exists() }) return false
-        return File(dir, ENCODER).length() > MIN_ENCODER_BYTES
+        if (ParakeetModelManager.FILES.any { !File(dir, it).exists() }) return false
+        return File(dir, ParakeetModelManager.ENCODER).length() > ParakeetModelManager.MIN_ENCODER_BYTES
     }
 
     /**
@@ -72,24 +80,28 @@ object ParakeetModelManager {
         val dir = modelDir(context)
         // Small files first (cheap), then the encoder, which is ~98% of the bytes and the only
         // one worth reporting progress for. Each resumes independently via ModelDownloader.
-        for (name in FILES_IN_FETCH_ORDER) {
+        for (name in ParakeetModelManager.FILES_IN_FETCH_ORDER) {
             val target = File(dir, name)
-            if (target.exists() && (name != ENCODER || target.length() > MIN_ENCODER_BYTES)) continue
-            ModelDownloader.fetch(hf(name), target) { p -> if (name == ENCODER) onProgress(p) }
+            if (target.exists() &&
+                (name != ParakeetModelManager.ENCODER ||
+                    target.length() > ParakeetModelManager.MIN_ENCODER_BYTES)
+            ) continue
+            ModelDownloader.fetch(hf(name), target) { p ->
+                if (name == ParakeetModelManager.ENCODER) onProgress(p)
+            }
         }
-        if (!isReady(context)) throw IllegalStateException("Parakeet bundle looks incomplete after download.")
+        if (!isReady(context)) throw IllegalStateException("$label bundle looks incomplete after download.")
         onProgress(1f)
     }
 
     /**
-     * Delete the whole bundle, freeing its bytes. Returns bytes reclaimed. Only the four files
-     * this manager owns ([bundleFiles]) and their download sidecars are removed — the directory
-     * is shared with nothing, but deleting by name rather than wiping the dir keeps it that way
-     * if that ever changes.
+     * Delete this bundle, freeing its bytes. Returns bytes reclaimed. Only the four files this
+     * bundle owns and their download sidecars are removed — deleting by name rather than wiping
+     * the directory keeps the other bundle safe even if they ever shared one.
      */
     suspend fun delete(context: Context): Long = withContext(Dispatchers.IO) {
         var freed = 0L
-        for (name in FILES) freed += ModelDownloader.deleteWithSidecars(file(context, name))
+        for (name in ParakeetModelManager.FILES) freed += ModelDownloader.deleteWithSidecars(file(context, name))
         if (_downloadState.value == "done") _downloadState.value = "idle"
         freed
     }
@@ -119,10 +131,113 @@ object ParakeetModelManager {
                 download(appContext) { p -> _downloadProgress.value = p }
                 _downloadState.value = "done"
             } catch (t: Throwable) {
-                Log.w("ParakeetModel", "download failed", t)
+                Log.w("ParakeetModel", "download failed for $modelId", t)
                 _downloadError.value = t.message ?: "Download failed"
                 _downloadState.value = "error"
             }
         }
     }
+}
+
+/**
+ * The on-device NVIDIA Parakeet transducer bundles for sherpa-onnx — a faster, more accurate
+ * alternative to whisper.cpp (on-device S25 STT p50 ~238ms / p95 ~491ms, prose WER below
+ * whisper-small). Each bundle is four files; the int8 encoder dominates at ~622MB, so a set
+ * is ~631MB.
+ *
+ * ## Why there are two
+ *
+ * v2 is English-only. v3 covers 25 European languages and detects the language from the audio
+ * with no prompting, which is what finally makes on-device German, French and the rest viable
+ * — until now a non-English dictation had to fall back to whisper.cpp, which is markedly worse
+ * on those languages than v3 is.
+ *
+ * The catch, measured from NVIDIA's own published benchmarks rather than assumed: v3 is
+ * slightly *worse* at English than v2. Six of eight English suites regress, most by a little
+ * (LibriSpeech clean 1.69 -> 1.93 WER) but SPGI Speech nearly doubles, 2.17 -> 3.97. SPGI is
+ * professional/financial prose, which is close to how a lot of people dictate here, so swapping
+ * v2 out wholesale would have made the default engine worse for the English majority in order
+ * to serve everyone else.
+ *
+ * So both exist, and [OnDeviceStt.resolveModel] routes by dictation language. An English user
+ * keeps exactly the bundle and the accuracy they have today and never downloads v3; a German
+ * user gets v3 instead of Whisper. Nobody carries both unless they actually switch languages.
+ *
+ * Note the directory names: v2 stays at `models/parakeet/`, which is where it already sits on
+ * every installed device. That is deliberate — it means this change needs no migration and no
+ * re-download for existing users. v3 gets its own `models/parakeet-v3/`.
+ */
+object ParakeetModelManager {
+
+    const val ENCODER = "encoder.int8.onnx"
+
+    /** Files inside a bundle dir; names match the sherpa-onnx int8 release. Same for v2 and v3. */
+    internal val FILES = listOf(ENCODER, "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+
+    /** Small files first so the long encoder fetch isn't holding up a usable-looking set. */
+    internal val FILES_IN_FETCH_ORDER =
+        listOf("tokens.txt", "decoder.int8.onnx", "joiner.int8.onnx", ENCODER)
+
+    // Encoder is the big one; a floor here catches a truncated file that predates the
+    // downloader's exact-length and checksum verification.
+    internal const val MIN_ENCODER_BYTES = 400L * 1024 * 1024
+
+    /**
+     * The 25 languages parakeet-tdt-0.6b-v3 is trained on, from the model card's own `language:`
+     * list rather than from the "25 European languages" prose — the two could drift and only the
+     * list is checkable. Codes are whisper.cpp's, which [DictationLanguage] also uses, so a
+     * value here can be compared directly against [Settings.sttLanguage].
+     */
+    val V3_LANGUAGES: Set<String> = setOf(
+        "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu",
+        "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk",
+    )
+
+    /** v2: English only, and the best English we can run on-device. The default. */
+    val ENGLISH = ParakeetBundle(
+        modelId = "parakeet",
+        label = "Parakeet (fastest + most accurate)",
+        sizeLabel = "~631MB",
+        repo = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+        dirName = "parakeet",
+        languages = setOf(DictationLanguage.DEFAULT),
+        supportsHotwords = true,
+    )
+
+    /** v3: 25 European languages, auto-detected from the audio. */
+    val MULTILINGUAL = ParakeetBundle(
+        modelId = "parakeet-ml",
+        label = "Parakeet multilingual (25 European languages)",
+        sizeLabel = "~631MB",
+        repo = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        dirName = "parakeet-v3",
+        languages = V3_LANGUAGES,
+        supportsHotwords = false,
+    )
+
+    val ALL = listOf(ENGLISH, MULTILINGUAL)
+
+    // --- Aliases for the default bundle, so the many call sites that only ever meant "the
+    // --- recommended on-device engine" (Defaults, DeviceFit, the Settings model picker) read
+    // --- the same as before.
+    val MODEL_ID: String get() = ENGLISH.modelId
+    val LABEL: String get() = ENGLISH.label
+    val SIZE_LABEL: String get() = ENGLISH.sizeLabel
+
+    /** The bundle a stored [Settings.sttModel] selects, or null if it isn't a Parakeet id. */
+    fun forId(modelId: String): ParakeetBundle? = ALL.firstOrNull { it.modelId == modelId }
+
+    /**
+     * The best bundle for a dictation language, or null if Parakeet cannot serve it at all (in
+     * which case the caller falls back to Whisper). English prefers v2 for the accuracy; every
+     * other language v3 supports gets v3.
+     */
+    fun forLanguage(language: String): ParakeetBundle? {
+        val code = DictationLanguage.normalize(language)
+        if (ENGLISH.supports(code)) return ENGLISH
+        return if (MULTILINGUAL.supports(code)) MULTILINGUAL else null
+    }
+
+    /** The bundle filenames, so cleanup can tell our leftovers from a retired model's. */
+    fun bundleFiles(): List<String> = FILES
 }
