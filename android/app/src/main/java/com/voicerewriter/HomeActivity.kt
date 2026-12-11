@@ -993,7 +993,7 @@ class HomeActivity : ComponentActivity() {
         val entries = if (keep) DictationHistory.all(ctx) else emptyList()
         val groups = LinkedHashMap<String, MutableList<DictationEntry>>()
         for (e in entries) {
-            groups.getOrPut(dayLabel(e.timestamp)) { mutableListOf() }.add(e)
+            groups.getOrPut(dayLabel(ctx, e.timestamp)) { mutableListOf() }.add(e)
         }
         // "Unfinished" is derived, never stored: a saved recording with no result that nothing
         // is currently transcribing. After a crash that set is exactly right with no repair.
@@ -1046,16 +1046,16 @@ class HomeActivity : ComponentActivity() {
 
     private fun clockTime(ts: Long): String = SimpleDateFormat("h:mm a", Locale.US).format(Date(ts))
 
-    private fun dayLabel(ts: Long): String {
+    private fun dayLabel(context: Context, ts: Long): String {
         val now = Calendar.getInstance()
         val then = Calendar.getInstance().apply { timeInMillis = ts }
         fun ymd(c: Calendar) = c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR)
         val diff = ymd(now) - ymd(then)
         return when {
-            diff == 0 -> "Today"
-            diff == 1 -> "Yesterday"
-            diff in 2..6 -> SimpleDateFormat("EEEE", Locale.US).format(Date(ts))
-            else -> SimpleDateFormat("EEEE · MMM d", Locale.US).format(Date(ts))
+            diff == 0 -> context.getString(R.string.date_today)
+            diff == 1 -> context.getString(R.string.date_yesterday)
+            diff in 2..6 -> SimpleDateFormat("EEEE", Locale.getDefault()).format(Date(ts))
+            else -> SimpleDateFormat("EEEE · MMM d", Locale.getDefault()).format(Date(ts))
         }
     }
 }

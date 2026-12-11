@@ -12,7 +12,7 @@
     <string name="stat_saved">Risparmio</string>
     <string name="stat_streak">Serie</string>
     <string name="chip_accept">Accettate</string>
-    <string name="chip_on_device">Sul dispositivo</string>
+    <string name="chip_on_device">Locale</string>
     <string name="home_recent">Recenti</string>
     <string name="home_unfinished">Incomplete</string>
     <string name="home_show_fewer">Mostra meno</string>
@@ -54,4 +54,6 @@
     <string name="fix_words">Correggi parole</string>
     <string name="seg_before">Prima</string>
     <string name="seg_after">Dopo</string>
+    <string name="date_today">Oggi</string>
+    <string name="date_yesterday">Ieri</string>
 </resources>

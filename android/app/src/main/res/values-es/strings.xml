@@ -54,4 +54,6 @@
     <string name="fix_words">Corregir palabras</string>
     <string name="seg_before">Antes</string>
     <string name="seg_after">Después</string>
+    <string name="date_today">Hoy</string>
+    <string name="date_yesterday">Ayer</string>
 </resources>

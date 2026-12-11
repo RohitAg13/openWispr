@@ -59,4 +59,6 @@
     <string name="fix_words">Fix words</string>
     <string name="seg_before">Before</string>
     <string name="seg_after">After</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
 </resources>
