@@ -1,5 +1,7 @@
 package com.voicerewriter
 
+import java.util.Locale
+
 /**
  * The dictation language handed to whisper.cpp.
  *
@@ -28,8 +30,25 @@ object DictationLanguage {
         return if (ALL.any { it.code == c }) c else DEFAULT
     }
 
-    fun label(code: String): String =
-        ALL.firstOrNull { it.code == normalize(code) }?.label ?: "English"
+    /**
+     * The language a fresh install dictates in: whatever the phone itself is set to. An Italian
+     * phone that never opens the picker should not transcribe Italian speech as English, and
+     * this value also drives [DeviceFit], which picks the full-size model from it.
+     */
+    fun deviceDefault(): String = normalize(Locale.getDefault().language)
+
+    /**
+     * The language name to show. The table above is English, so the phone own language is asked
+     * for the display name first: an Italian phone reads "inglese" and "hindi", and the picker
+     * is translated for all 100 entries without a second table.
+     */
+    fun label(code: String): String {
+        val c = normalize(code)
+        val fallback = ALL.firstOrNull { it.code == c }?.label ?: "English"
+        val shown = runCatching { Locale.forLanguageTag(c).getDisplayLanguage(Locale.getDefault()) }
+            .getOrNull()
+        return shown?.takeIf { it.isNotBlank() && !it.equals(c, ignoreCase = true) } ?: fallback
+    }
 
     val ALL: List<Lang> = listOf(
         Lang("en", "English"),

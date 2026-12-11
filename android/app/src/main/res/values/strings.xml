@@ -3,4 +3,198 @@
     <!-- Shown in the text-selection floating toolbar. Keep it short. -->
     <string name="process_text_label">OpenWispr</string>
     <string name="accessibility_description">Lets OpenWispr show the dictation bubble when you tap a text field, and type dictated and rewritten text directly into it.</string>
+
+    <!-- Bottom navigation. Keep short: it sits under a 12sp label at scale 2.0. -->
+    <string name="nav_home">Home</string>
+    <string name="nav_talk">Talk</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="home_ready">Ready</string>
+    <string name="stat_words">Words</string>
+    <string name="stat_saved">Saved</string>
+    <string name="stat_streak">Streak</string>
+    <string name="chip_accept">Accept</string>
+    <string name="chip_on_device">On-device</string>
+    <string name="home_recent">Recent</string>
+    <string name="home_unfinished">Unfinished</string>
+    <string name="home_show_fewer">Show fewer</string>
+    <string name="home_see_all">See all %1$d</string>
+    <string name="home_unfinished_one">This didn\'t finish transcribing. The audio is still on this device.</string>
+    <string name="home_unfinished_many">These didn\'t finish transcribing. The audio is still on this device.</string>
+    <string name="home_no_history">No history yet</string>
+    <string name="home_no_history_body">Your dictations will appear here.</string>
+    <string name="home_history_off">History is off</string>
+    <string name="home_history_off_body">Nothing is saved to disk. Tap to turn it on in Settings.</string>
+    <string name="home_words_count">%1$d words</string>
+    <string name="home_on_device_chip">on-device</string>
+    <string name="home_dictation_fallback">Dictation</string>
+    <string name="home_recording_meta">%1$s · %2$s · audio saved</string>
+
+    <!-- Home actions and toasts -->
+    <string name="action_edit">Edit</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_teach">Teach</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_set">Set</string>
+    <string name="action_add_another">+ Add another</string>
+    <string name="toast_recording_deleted">Recording deleted</string>
+    <string name="toast_copied">Copied to clipboard</string>
+    <string name="toast_saved_learned">Saved &amp; learned</string>
+    <string name="toast_dictation_deleted">Dictation deleted</string>
+    <string name="toast_correction_saved">Correction saved</string>
+    <string name="toast_corrections_saved">%1$d corrections saved</string>
+
+    <!-- Teach-a-correction sheet -->
+    <string name="teach_one">Teach a correction</string>
+    <string name="teach_many">Teach corrections</string>
+    <string name="teach_when_i_say">When I say</string>
+    <string name="teach_write">Write</string>
+    <string name="edit_full_text">Edit full text</string>
+    <string name="tap_word_to_fix">Tap a word to fix it</string>
+    <string name="fix_words">Fix words</string>
+    <string name="seg_before">Before</string>
+    <string name="seg_after">After</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="setup_all_set">You\'re all set</string>
+    <string name="setup_finish">Finish setup</string>
+    <string name="setup_active_all">Microphone · Bubble · Auto-insert all active</string>
+    <string name="setup_permissions">A couple of quick permissions</string>
+    <string name="perm_microphone">Microphone</string>
+    <string name="perm_microphone_sub">Needed to hear you</string>
+    <string name="perm_bubble">Floating bubble</string>
+    <string name="perm_bubble_sub">Tap-to-talk over any app</string>
+    <string name="perm_autoinsert">Auto-insert</string>
+    <string name="perm_autoinsert_sub">Types text into the field you\'re in</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_manage">Manage</string>
+
+    <string name="section_voice">Voice · transcription</string>
+    <string name="label_engine">Engine</string>
+    <string name="provider_local">On-device</string>
+    <string name="provider_groq">Groq</string>
+    <string name="provider_openai">OpenAI</string>
+    <string name="provider_custom">Custom</string>
+    <string name="voice_models_note">Models download once, then run fully offline.</string>
+    <string name="field_api_key_optional">API key (optional)</string>
+    <string name="field_api_key">API key</string>
+    <string name="field_transcription_url">Transcription endpoint URL</string>
+    <string name="field_model_id">Model id</string>
+    <string name="field_endpoint_url">Endpoint URL</string>
+    <string name="voice_audio_sent_to">Audio is sent to %1$s.</string>
+    <string name="voice_audio_elsewhere">Audio is sent to your provider.</string>
+    <string name="voice_uses_parakeet">Uses Parakeet Ultra</string>
+    <string name="voice_uses_whisper">Uses Whisper — Parakeet has no %1$s</string>
+    <string name="toggle_auto_stop">Auto-stop on pause</string>
+    <string name="toggle_auto_stop_sub">End recording when you stop talking</string>
+    <string name="toggle_review">Review before inserting</string>
+    <string name="toggle_review_sub">Show the text and wait, instead of typing it straight into the field</string>
+    <string name="toggle_vocab">Vocab-biased decoding (experimental)</string>
+    <string name="toggle_vocab_sub">Tries harder to hit your personal dictionary during transcription, not just after. Uses a decode mode with a known upstream bug that occasionally returns blank or wrong text. Leave off unless you\'re testing it.</string>
+
+    <string name="section_cleanup">Cleanup &amp; polish</string>
+    <string name="toggle_smart_cleanup">Smart cleanup</string>
+    <string name="toggle_smart_cleanup_sub">Fillers, punctuation, numbers, backtracking · on-device, instant</string>
+    <string name="toggle_capitalize">Capitalize sentences</string>
+    <string name="toggle_capitalize_sub">Off keeps the recognizer\'s own casing — mostly lowercase, with names and places capitalized</string>
+    <string name="label_ai_polish">AI polish</string>
+    <string name="label_ai_polish_sub">An optional model refines the cleaned text.</string>
+    <string name="polish_note">Polish always keeps your words and meaning. It falls back to the clean text if it strays.</string>
+    <string name="label_advanced_polish">Advanced polish model</string>
+    <string name="label_polish_model">Polish model</string>
+    <string name="label_creativity">Creativity</string>
+    <string name="label_anti_ai">Anti-AI phrasing</string>
+    <string name="toggle_cloud_instead">Use a cloud model instead</string>
+
+    <string name="section_bubble">Bubble</string>
+    <string name="toggle_show_bubble">Show bubble</string>
+    <string name="toggle_show_bubble_sub">The floating tap-to-talk button</string>
+    <string name="toggle_only_text_fields">Only on text fields</string>
+    <string name="toggle_only_text_fields_sub">Needs auto-insert. The bubble stays visible until you turn it back on.</string>
+    <string name="toggle_appear_when_type">Appear only when you can type</string>
+
+    <string name="section_privacy">Privacy</string>
+    <string name="toggle_keep_history">Keep history</string>
+    <string name="toggle_keep_history_sub">Stored on this device · powers personalization</string>
+    <string name="privacy_nothing_saved">Nothing is saved to disk</string>
+    <string name="toggle_keep_audio">Keep audio</string>
+    <string name="toggle_keep_audio_sub">Recordings stay on this device so a dictation that fails can be run again. Never uploaded.</string>
+    <string name="label_forever">Forever</string>
+    <string name="action_clear_all">Clear all data</string>
+    <string name="toast_history_cleared">On-device history cleared</string>
+
+    <string name="section_personalization">Personalization</string>
+    <string name="item_dictionary">Personal dictionary</string>
+    <string name="item_dictionary_sub">Names &amp; terms you taught it</string>
+    <string name="item_learned">Learned from edits</string>
+    <string name="item_learned_sub">Corrections it remembered</string>
+    <string name="item_style">Style memory</string>
+    <string name="item_style_sub">On-device examples · never uploaded</string>
+    <string name="item_tone">Tone by app</string>
+    <string name="item_tone_sub">Email, chat, code, notes</string>
+    <string name="item_contacts">Import from contacts</string>
+    <string name="item_contacts_sub">Matched on-device · never uploaded</string>
+
+    <string name="section_reliability">Reliability</string>
+    <string name="item_autostart">Auto-start helper</string>
+    <string name="item_autostart_sub">For Samsung, Xiaomi, OnePlus, Oppo</string>
+
+    <string name="section_feedback">Feedback</string>
+    <string name="item_send_feedback">Send feedback</string>
+    <string name="item_send_feedback_sub">Email us. Ideas, bugs, anything.</string>
+    <string name="toast_no_email">No email app found. Write to %1$s</string>
+    <string name="item_report">Report a problem</string>
+    <string name="item_report_sub">Open an issue on GitHub</string>
+    <string name="toast_no_browser">Couldn\'t open a browser.</string>
+    <string name="item_rate">Rate OpenWispr</string>
+    <string name="item_rate_sub">Leave a review on Google Play</string>
+    <string name="toast_no_play">Couldn\'t open Google Play.</string>
+
+    <string name="section_general">General</string>
+    <string name="item_replay">Replay onboarding</string>
+    <string name="item_replay_sub">Walk through setup again</string>
+    <string name="label_version">Version</string>
+    <string name="toast_model_deleted">Deleted %1$s — %2$dMB freed</string>
+    <string name="toast_model_deleted_no_size">Deleted %1$s</string>
+    <string name="toast_download_failed">Download failed</string>
+    <string name="dialog_delete_title">Delete %1$s?</string>
+    <string name="dialog_delete_body">This frees %1$s on this device. The model stays available — you can download it again from this screen whenever you want it, which needs a connection.</string>
+    <string name="action_keep">Keep</string>
+    <string name="badge_recommended">Recommended</string>
+    <string name="chip_active">Active</string>
+    <string name="language_picker_body">Speech is transcribed in this language, never translated. Cleanup rules (capitalization, filler words, number formatting) are English-only and are skipped for other languages.</string>
+    <string name="lang_selected">Selected</string>
+    <string name="action_done">Done</string>
+    <string name="perm_overlay_needed">Permission needed to show the bubble</string>
+    <string name="state_on">On</string>
+    <string name="days_7">7 days</string>
+    <string name="days_30">30 days</string>
+    <string name="days_90">90 days</string>
+    <string name="version_line">%1$s · open source</string>
+    <string name="dictation_language">Dictation</string>
+    <string name="dictation_language_sub">The language you speak while dictating</string>
+    <string name="delete_named">Delete %1$s</string>
+    <string name="action_use">Use</string>
+    <string name="action_get">Get</string>
+    <string name="switch_to_local_note">Switch to on-device to keep everything private.</string>
+    <string name="unknown_value">unknown</string>
+    <string name="parakeet_name">Parakeet</string>
+    <string name="parakeet_meta">%1$s · most accurate, English only</string>
+    <string name="device_hint">This device: %1$s — recommended: %2$s</string>
+    <string name="ram_label">%1$sGB RAM</string>
+    <string name="ram_unknown">unknown RAM</string>
+    <string name="model_tiny">Tiny (fastest)</string>
+    <string name="model_base">Base (balanced)</string>
+    <string name="model_small">Small (most accurate)</string>
+    <string name="model_hinglish">Hinglish (beta)</string>
+    <string name="model_ultra">Parakeet Ultra</string>
+    <string name="model_ultra_meta">%1$s · 25 European languages</string>
+    <string name="hinglish_meta">%1$s · for mixed Hindi-English speech</string>
 </resources>

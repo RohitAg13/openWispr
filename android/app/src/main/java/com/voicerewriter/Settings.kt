@@ -53,7 +53,7 @@ data class Settings(
     // engine runs: English uses the English-only Parakeet bundle, 24 more European languages
     // use the multilingual one, and everything else falls back to whisper.cpp. See
     // [OnDeviceStt.resolveModel], which owns that decision.
-    val sttLanguage: String = DictationLanguage.DEFAULT,
+    val sttLanguage: String = DictationLanguage.deviceDefault(),
     // --- Dictation / rewrite behavior ---
     val defaultMode: String = Defaults.MODE_DICTATE, // "dictate" | "rewrite"
     val deterministicCleanup: Boolean = true, // fast rule-based cleanup (fillers, spoken forms, numbers, self-corrections)
