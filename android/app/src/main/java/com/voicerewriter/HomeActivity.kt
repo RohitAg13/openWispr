@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -570,7 +572,7 @@ class HomeActivity : ComponentActivity() {
                             ActionText(stringResource(R.string.action_edit), onClick = onEdit)
                             ActionText(stringResource(R.string.action_copy), onClick = onCopy)
                             ActionText(stringResource(R.string.action_teach), onClick = onTeach)
-                            ActionText(stringResource(R.string.action_delete), onClick = onDelete, color = MaterialTheme.colorScheme.error)
+                            ActionDelete(onClick = onDelete)
                         }
                     }
                 }
@@ -611,7 +613,7 @@ class HomeActivity : ComponentActivity() {
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                ActionText(stringResource(R.string.action_delete), onClick = onDelete, color = MaterialTheme.colorScheme.error)
+                ActionDelete(onClick = onDelete)
                 Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary)
@@ -650,6 +652,21 @@ class HomeActivity : ComponentActivity() {
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+
+    /**
+     * Delete is an icon and not a word: at the width this card gives the action row, "Elimina"
+     * and "Supprimer" wrapped onto two lines next to Before/After/Edit/Copy/Teach.
+     */
+    @Composable
+    private fun ActionDelete(onClick: () -> Unit) {
+        Icon(
+            Icons.Filled.Delete,
+            contentDescription = stringResource(R.string.action_delete),
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick).padding(8.dp, 6.dp).size(16.dp),
+        )
     }
 
     @Composable
