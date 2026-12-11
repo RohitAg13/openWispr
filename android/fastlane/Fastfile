@@ -8,15 +8,24 @@
 
 default_platform(:android)
 
-DEFAULT_AAB = "app/build/outputs/bundle/release/app-release.aab".freeze
+# Same __dir__ anchoring as android_version_code, and for the same reason: a lane runs with the
+# working directory inside android/fastlane/, where this relative path would not resolve.
+DEFAULT_AAB = File.expand_path("../app/build/outputs/bundle/release/app-release.aab", __dir__).freeze
 
 # The versionCode currently in the build file, as a string.
 #
 # Needed by `promote_production` to name the release it is promoting; see the comment there for
 # why naming it is what makes the promote work at all. Read from the same file Gradle builds
 # from, so the number cannot disagree with the binary that was uploaded from this commit.
+#
+# Resolved against __dir__ — this file's own directory — and NOT against the working directory.
+# fastlane runs a lane inside Dir.chdir(FastlaneFolder.path), i.e. android/fastlane/, so the
+# bare relative path this started as resolved to android/fastlane/app/build.gradle.kts and
+# raised Errno::ENOENT on v1.7.0. The `promote_production` lane then died before it ever called
+# supply, which means #58's actual fix has still never run. Absolute path, no CWD assumptions.
 def android_version_code
-  file = "app/build.gradle.kts"
+  file = File.expand_path("../app/build.gradle.kts", __dir__)
+  UI.user_error!("No build file at #{file}") unless File.exist?(file)
   code = File.read(file)[/^\s*versionCode\s*=\s*(\d+)/, 1]
   UI.user_error!("Couldn't read versionCode from #{file}") if code.nil?
   code
