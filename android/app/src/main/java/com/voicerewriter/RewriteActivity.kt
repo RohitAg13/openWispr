@@ -201,8 +201,30 @@ class RewriteActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * The user's clipboard as it was before this dictation, snapshotted while our own window
+     * holds focus.
+     *
+     * [OpenWisprAccessibilityService] needs this to put the clipboard back after its paste
+     * fallback, and cannot read it for itself: from Android 10 only the focused app and the
+     * active IME may *read* the clipboard, and a background accessibility service is neither.
+     * That is measured, not assumed — on an Android 16 Pixel the read comes back null
+     * (ClipboardAccessTest.a02), so a save/restore written inside the service would be a
+     * silent no-op on every current device.
+     *
+     * Our recording sheet *is* the focused app for the few seconds a dictation takes, which
+     * makes this the one point in the flow where the read is allowed. Writing was never
+     * restricted, which is why the service can still put it back.
+     */
+    private var clipboardSnapshot: ClipData? = null
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Taken on every focus gain, before the early returns below: the freshest snapshot we
+        // are allowed is the one from the last moment we had focus.
+        if (hasFocus) clipboardSnapshot = runCatching {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        }.getOrNull()
         if (!hasFocus || clipboardResolved || !voiceMode) return
         sourceState.value = readClipboardText()
         clipboardResolved = true
@@ -240,7 +262,7 @@ class RewriteActivity : ComponentActivity() {
         // No toast on the clipboard fallback: users who skipped Accessibility chose the
         // clipboard deliberately, so being told about it after every single dictation (and
         // nudged to grant the permission again) is nagging, not information.
-        val enqueued = OpenWisprAccessibilityService.enqueueInsert(result)
+        val enqueued = OpenWisprAccessibilityService.enqueueInsert(result, clipboardSnapshot)
         if (!enqueued) setClipboard(result)
         LastDictation.set(this, result)
         // Delivery is confirmed — inserted, or on the clipboard where the user can reach it —
