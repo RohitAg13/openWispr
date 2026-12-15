@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,7 +71,7 @@ fun AppBottomBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             NavItem(
-                label = "Home",
+                label = stringResource(R.string.nav_home),
                 selected = selected == NavTab.HOME,
                 onClick = { haptic(); if (selected != NavTab.HOME) onHome() },
             ) {
@@ -94,7 +95,7 @@ fun AppBottomBar(
                     )
                 }
                 Text(
-                    "Talk", fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
+                    stringResource(R.string.nav_talk), fontFamily = Mulish, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.offset(y = (-12).dp),
                     maxLines = 1,
@@ -103,7 +104,7 @@ fun AppBottomBar(
                 )
             }
             NavItem(
-                label = "Settings",
+                label = stringResource(R.string.nav_settings),
                 selected = selected == NavTab.SETTINGS,
                 onClick = { haptic(); if (selected != NavTab.SETTINGS) onSettings() },
             ) {

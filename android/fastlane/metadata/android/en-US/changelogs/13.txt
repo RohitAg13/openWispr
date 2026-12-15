@@ -1,0 +1,6 @@
+The first run now downloads the speech model your language needs.
+
+• New: on a phone set to Italian, German, French or any of the other 24 languages, setup installs the multilingual model first instead of the English one. Before, it spent the download on English weights and then routed every dictation elsewhere.
+• A phone with enough memory that speaks a language neither on-device model covers now gets Whisper Small, not the smallest Whisper.
+• Fixes the model list in Settings showing a row as downloaded when only the other language's model was on disk.
+• Unchanged: English still gets the most accurate English model, and nothing re-downloads if you already have it.

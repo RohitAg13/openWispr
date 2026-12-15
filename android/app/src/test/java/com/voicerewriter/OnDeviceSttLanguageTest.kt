@@ -11,7 +11,7 @@ import org.junit.Test
  * not by the stored model id, and there are three possible answers:
  *
  *  - English -> the v2 Parakeet bundle, which is English-only and the best English we have
- *  - one of v3's other 24 European languages -> the multilingual Parakeet bundle
+ *  - one of Ultra's other 24 European languages -> Parakeet Ultra
  *  - anything else (Hindi, Arabic, Japanese, ...) -> whisper.cpp
  *
  * Every failure this guards against is silent. Pick Hindi and keep a European-language
@@ -68,27 +68,28 @@ class OnDeviceSttLanguageTest {
         assertEquals(multilingual, OnDeviceStt.resolveModel(parakeet, "de"))
     }
 
-    @Test fun `every language v3 claims resolves to a parakeet bundle`() {
-        for (code in ParakeetModelManager.V3_LANGUAGES) {
+    @Test fun `every language Ultra claims resolves to a parakeet bundle`() {
+        for (code in ParakeetModelManager.MULTILINGUAL_LANGUAGES) {
             val id = OnDeviceStt.resolveModel(parakeet, code)
             assertTrue("$code should stay on Parakeet, got $id", OnDeviceStt.isParakeet(id))
         }
     }
 
-    @Test fun `english prefers v2 over v3, because v3 is worse at english`() {
-        // Not a style preference: six of eight of NVIDIA's English suites regress on v3, and
-        // SPGI Speech nearly doubles (2.17 -> 3.97 WER). If this ever flips, the whole reason
-        // for keeping two bundles has gone.
+    @Test fun `english keeps v2 rather than the multilingual bundle`() {
+        // Ultra beats v3 on NVIDIA's own English suites, but nobody has published Ultra against
+        // v2's English, and v2 is the model this app was tuned on. English stays where it is
+        // until that comparison exists. If this ever flips, the case for two bundles changes.
         assertEquals(parakeet, OnDeviceStt.resolveModel(parakeet, "en"))
         assertNotEquals(multilingual, OnDeviceStt.resolveModel(multilingual, "en"))
     }
 
-    @Test fun `every v3 language is one the user can actually select`() {
+    @Test fun `every Ultra language is one the user can actually select`() {
         // DictationLanguage.normalize() silently coerces an unknown code to English, so a
-        // language in V3_LANGUAGES but missing from DictationLanguage.ALL would be unreachable
-        // — the routing would claim to support it while the picker could never produce it.
+        // language in MULTILINGUAL_LANGUAGES but missing from DictationLanguage.ALL would be
+        // unreachable — the routing would claim to support it while the picker could never
+        // produce it.
         val selectable = DictationLanguage.ALL.map { it.code }.toSet()
-        val unreachable = ParakeetModelManager.V3_LANGUAGES - selectable
+        val unreachable = ParakeetModelManager.MULTILINGUAL_LANGUAGES - selectable
         assertTrue("not offered in the language picker: $unreachable", unreachable.isEmpty())
     }
 
@@ -104,11 +105,18 @@ class OnDeviceSttLanguageTest {
     }
 
     @Test fun `vocab biasing is confined to the bundle whose tokenizer we ship`() {
-        // assets/parakeet_bpe.vocab was generated from v2's SentencePiece tokenizer. v3 uses a
-        // different unified 8,192-token one, so biasing a v3 decode with that file would not
+        // assets/parakeet_bpe.vocab was generated from v2's SentencePiece tokenizer. Ultra keeps
+        // v3's unified 8,192-token one, so biasing an Ultra decode with that file would not
         // fail — it would quietly mis-tokenize.
         assertTrue(ParakeetModelManager.ENGLISH.supportsHotwords)
         assertTrue(!ParakeetModelManager.MULTILINGUAL.supportsHotwords)
+    }
+
+    @Test fun `italian is advertised as Parakeet Ultra, not a nameless bundle`() {
+        // The label is what Settings shows and what DeviceFit recommends, so it is user-facing
+        // copy, not a log line.
+        assertEquals("Parakeet Ultra (25 European languages)", ParakeetModelManager.MULTILINGUAL.label)
+        assertEquals(ParakeetModelManager.MULTILINGUAL, ParakeetModelManager.forLanguage("it"))
     }
 
     @Test fun `forLanguage returns null only where no bundle can help`() {
