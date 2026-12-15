@@ -145,49 +145,34 @@ jobs:
           bundler-cache: true
           working-directory: android
 
+      # The versionCode this tag is supposed to put into production. Read here and passed to
+      # the verify step as an argument, so no script of ours has to resolve a project-relative
+      # path — which is the whole of #118.
+      - name: Resolve the expected versionCode
+        working-directory: android
+        run: |
+          # -E and [0-9]+ rather than \+ : the runner's sed is GNU, but a maintainer reading
+          # this on macOS gets BSD sed, where \+ matches a literal plus and this silently
+          # prints nothing.
+          code="$(sed -nE 's/.*versionCode *= *([0-9]+).*/\1/p' app/build.gradle.kts | head -1)"
+          test -n "$code" || { echo "could not read versionCode from app/build.gradle.kts"; exit 1; }
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "expecting production to end up on versionCode $code"
+
       # supply reports "Track 'internal' doesn't have any releases" without showing what it
-      # actually read, which is why #58 went four releases undiagnosed. Print the track as Play
-      # returns it, so a failure carries its own evidence instead of needing a re-run to
+      # actually read, which is why #58 went four releases undiagnosed. Print the tracks as Play
+      # returns them, so a failure carries its own evidence instead of needing a re-run to
       # investigate. Informational only: never fail the job on this.
-      # continue-on-error so a broken diagnostic can't block a release — but see below: that
-      # is exactly how this one shipped broken and cost a release's worth of evidence.
-      - name: "Dump internal track state (diagnostic for #58)"
+      # continue-on-error so a broken diagnostic can't block a release — but note that is
+      # exactly how the first version of this shipped broken and cost a release's worth of
+      # evidence. The step *after* the promote is the one that is allowed to fail.
+      - name: "Dump track state before the promote (diagnostic for #58)"
         if: ${{ env.PLAY_JSON != '' }}
         continue-on-error: true
         working-directory: android
         run: |
           printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
-          bundle exec ruby -e '
-            require "json"
-            require "googleauth"
-            require "google/apis/androidpublisher_v3"
-            api = Google::Apis::AndroidpublisherV3
-            svc = api::AndroidPublisherService.new
-            svc.authorization = Google::Auth::ServiceAccountCredentials.make_creds(
-              json_key_io: File.open(ENV["RUNNER_TEMP"] + "/play.json"),
-              scope: "https://www.googleapis.com/auth/androidpublisher",
-            )
-            pkg = "com.voicerewriter"
-            edit = svc.insert_edit(pkg)
-            # List every track rather than probing two by name: if "internal" is empty, the
-            # question is immediately where the release actually went, and a named lookup
-            # cannot answer that.
-            begin
-              puts "=== all tracks ==="
-              puts JSON.pretty_generate(svc.list_edit_tracks(pkg, edit.id).to_h)
-            rescue => e
-              puts "list_edit_tracks: #{e.class}: #{e.message}"
-            end
-            %w[internal production].each do |name|
-              begin
-                puts "--- track #{name} ---"
-                puts JSON.pretty_generate(svc.get_edit_track(pkg, edit.id, name).to_h)
-              rescue => e
-                puts "#{name}: #{e.class}: #{e.message}"
-              end
-            end
-            svc.delete_edit(pkg, edit.id)
-          '
+          PLAY_JSON_KEY_FILE="$RUNNER_TEMP/play.json" bundle exec ruby fastlane/track_state.rb
 
       # Staged at 20% (see the promote_production lane) — Play has no rollback, so the only
       # recovery from a bad production release is halting the rollout, which needs there to be
@@ -212,6 +197,24 @@ jobs:
           printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
           export PLAY_JSON_KEY_FILE="$RUNNER_TEMP/play.json"
           bundle exec fastlane promote_production
+
+      # The step that makes a release prove itself. `promote_track` reports success in about
+      # three seconds whether or not it moved anything, so for #58's whole four-release life a
+      # green promote step and a no-op were the same log — and v1.8.0 still needed a human to
+      # open the Play Console to find out which it had been.
+      #
+      # Deliberately NOT continue-on-error: a promote that moved nothing is a failed release,
+      # and the one thing worse than it failing here is it passing here.
+      #
+      # Runs after the promote, which the pre-promote dump structurally cannot do: an edit is a
+      # snapshot, so that one can only ever show the "before" state.
+      - name: Verify production is serving this release
+        if: ${{ env.PLAY_JSON != '' }}
+        working-directory: android
+        run: |
+          printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
+          PLAY_JSON_KEY_FILE="$RUNNER_TEMP/play.json" \
+            bundle exec ruby fastlane/track_state.rb --expect-production "$VERSION_CODE"
 
   macos:
     name: macOS DMG
