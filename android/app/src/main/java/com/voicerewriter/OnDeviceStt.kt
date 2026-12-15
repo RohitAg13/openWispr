@@ -57,6 +57,16 @@ object OnDeviceStt {
      */
     fun resolveModel(context: Context, modelId: String, language: String): String {
         val id = resolveModel(modelId, language)
+        // A bundle the language prefers is only better if it is on this device. A user who
+        // downloaded and picked the multilingual bundle and left the dictation language on
+        // English would otherwise be sent to v2, which they never installed: the dictation
+        // ends in "model not downloaded" while Settings shows a downloaded, Active model.
+        // The bundle they picked wins when it can hear the language and it is what is here.
+        if (isParakeet(id) && !isDownloaded(context, id)) {
+            ParakeetModelManager.forId(modelId)
+                ?.takeIf { it.supports(language) && it.isReady(context) }
+                ?.let { return it.modelId }
+        }
         // A Parakeet bundle is already the right answer for this language; only the Whisper
         // fallback has sizes to choose between.
         if (isParakeet(id)) return id
@@ -78,6 +88,17 @@ object OnDeviceStt {
         resolveModel(context, modelId, language).let { id ->
             ParakeetModelManager.forId(id)?.isReady(context) ?: WhisperModelManager.isReady(context, id)
         }
+
+    /**
+     * Is *this exact* model downloaded, ignoring which one the language would route to.
+     * Settings badges each row with its own state; [isReady] would answer about the model that
+     * would run instead, so the English row would claim to be downloaded when only the
+     * multilingual bundle is on disk.
+     */
+    fun isDownloaded(context: Context, modelId: String): Boolean =
+        ParakeetModelManager.forId(modelId)?.let { it.isReady(context) }
+            ?: (WhisperModelManager.MODELS.any { it.id == modelId } &&
+                WhisperModelManager.isReady(context, modelId))
 
     /**
      * The Parakeet bundle this user's settings would actually run, or null if they resolve to

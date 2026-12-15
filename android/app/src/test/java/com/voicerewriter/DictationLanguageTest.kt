@@ -55,4 +55,25 @@ class DictationLanguageTest {
     @Test fun `every offered label is non-blank`() {
         assertTrue(DictationLanguage.ALL.all { it.label.isNotBlank() })
     }
+
+    @Test fun `a fresh install dictates in the phone's own language`() {
+        // The default used to be hardcoded English, so an Italian phone transcribed Italian
+        // speech with an English decoder until the user found the picker. This is also the
+        // value DeviceFit reads to pick the full-size model.
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("it-IT"))
+            assertEquals("it", DictationLanguage.deviceDefault())
+            assertEquals("it", Settings().sttLanguage)
+
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("hi-IN"))
+            assertEquals("hi", DictationLanguage.deviceDefault())
+
+            // A phone language whisper.cpp has no code for must not leave the app with junk.
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("xx-ZZ"))
+            assertEquals("en", DictationLanguage.deviceDefault())
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
 }

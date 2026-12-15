@@ -15,10 +15,10 @@ android {
         // behaviour changes handled in this migration (edge-to-edge, predictive back,
         // 16 KB native page alignment) noted at each site.
         targetSdk = 36
-        versionCode = 12
+        versionCode = 13
         // Kept in step with the git tag and macOS MARKETING_VERSION from 1.1.0 on; before this
         // release the three drifted apart (Android 1.0.1 / tag v0.2.1 / macOS 0.2.1).
-        versionName = "1.8.0"
+        versionName = "1.8.2"
         // Decoding is the one thing unit tests can never cover: sherpa-onnx ships arm64 .so
         // files, so a JVM test can only ever check our routing logic, never that a model
         // bundle actually loads and produces text. That needs a real device.
@@ -28,6 +28,9 @@ android {
             // all ship arm64-v8a. Restricting here keeps the APK from bundling unused ABIs
             // (sherpa ships armeabi-v7a/x86/x86_64 too).
             abiFilters += "arm64-v8a"
+            // ponytail: -PemuAbi adds x86_64 so the debug build runs on a host emulator;
+            // normal and release builds stay arm64-only.
+            if (project.hasProperty("emuAbi")) abiFilters += "x86_64"
         }
     }
 
