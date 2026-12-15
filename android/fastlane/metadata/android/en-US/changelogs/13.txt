@@ -1,0 +1,4 @@
+Two fixes for dictation that wasn't behaving.
+
+• Your clipboard survives dictation. When OpenWispr had to paste text into an app, it left the dictation sitting on your clipboard and whatever you had copied was gone. It now puts your clipboard back.
+• OpenWispr no longer asks you to switch on accessibility when it is already on. Some phones spell that setting a second way and the check did not recognise it.
