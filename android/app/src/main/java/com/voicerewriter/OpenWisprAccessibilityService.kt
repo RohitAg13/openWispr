@@ -107,6 +107,26 @@ class OpenWisprAccessibilityService : AccessibilityService() {
             return true
         }
 
+        /**
+         * Turn the service off at the user's request, from outside the service.
+         *
+         * This is the only lever that actually helps against apps which refuse to run while any
+         * accessibility service is enabled — banking and payment apps in particular. They read
+         * the system's list of *enabled* services; they do not care whether ours is doing
+         * anything. Narrowing the event mask or idling makes no difference, so the only answer
+         * is to genuinely leave that list, which is what disableSelf() does.
+         *
+         * Deliberately one-way: nothing can re-enable its own accessibility service, by design.
+         * Re-arming is a manual trip to Settings.
+         *
+         * Returns false when the service was not running to begin with.
+         */
+        fun disableFromUser(): Boolean {
+            val svc = instance ?: return false
+            svc.main.post { svc.disableSelf() }
+            return true
+        }
+
         /** Re-check focus now (e.g. when the bubble (re)starts) so it shows if a field is already focused. */
         fun reevaluate() {
             val svc = instance ?: return
