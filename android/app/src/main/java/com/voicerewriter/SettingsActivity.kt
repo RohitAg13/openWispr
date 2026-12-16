@@ -596,7 +596,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                             openA11ySettings()
                         } else {
                             OpenWisprAccessibilityService.disableFromUser()
-                            SetupUtils.stopBubble(context)
+                            SetupUtils.suspendBubbleForBanking(context)
                             bubbleOn = false
                             a11yEnabled = false
                             Toast.makeText(context, R.string.tile_dictation_turned_off, Toast.LENGTH_LONG).show()

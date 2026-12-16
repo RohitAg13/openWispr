@@ -21,6 +21,7 @@ object BubblePrefs {
 
     private const val FILE = "bubble"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_SUSPENDED = "suspended_for_banking"
     private const val KEY_X = "x"
     private const val KEY_Y = "y"
 
@@ -40,6 +41,26 @@ object BubblePrefs {
 
     fun setEnabled(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_ENABLED, on).apply()
+    }
+
+    /**
+     * Whether the bubble is off only because the banking off-switch stopped it, as opposed to
+     * the user switching it off themselves.
+     *
+     * The off-switch stops the accessibility service *and* the bubble, because a payment app
+     * may object to either. But only accessibility can be turned back on from system Settings,
+     * and nothing there knows about the bubble — so without this flag, one use of the off
+     * switch left the bubble permanently gone: [enabled] is persisted, so a reboot didn't
+     * bring it back either, and the user had to find the separate Bubble toggle to recover.
+     *
+     * Kept apart from [enabled] rather than inferred from it, because "off" has two meanings
+     * that must not be conflated. Resurrecting a bubble the user deliberately switched off
+     * would be the same bug pointing the other way.
+     */
+    fun suspendedForBanking(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SUSPENDED, false)
+
+    fun setSuspendedForBanking(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SUSPENDED, on).apply()
     }
 
     /** Last position the user dragged the bubble to, or [UNSET] before they ever moved it. */

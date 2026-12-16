@@ -43,7 +43,7 @@ class DictationOffTileService : TileService() {
         // can control input. One button that leaves either half running is a button that
         // sometimes does nothing, which is worse than no button at all.
         val wasOn = OpenWisprAccessibilityService.disableFromUser()
-        SetupUtils.stopBubble(applicationContext)
+        SetupUtils.suspendBubbleForBanking(applicationContext)
         if (wasOn) {
             Toast.makeText(
                 applicationContext,

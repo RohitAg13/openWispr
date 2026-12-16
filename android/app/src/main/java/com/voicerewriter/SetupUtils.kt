@@ -48,12 +48,33 @@ object SetupUtils {
      */
     fun startBubble(ctx: Context) {
         BubblePrefs.setEnabled(ctx, true)
+        // Either way the user has now made their own choice, so there is nothing left to restore.
+        BubblePrefs.setSuspendedForBanking(ctx, false)
         ContextCompat.startForegroundService(ctx, Intent(ctx, BubbleService::class.java))
     }
 
     fun stopBubble(ctx: Context) {
         BubblePrefs.setEnabled(ctx, false)
+        BubblePrefs.setSuspendedForBanking(ctx, false)
         ctx.stopService(Intent(ctx, BubbleService::class.java))
+    }
+
+    /**
+     * Stop the bubble on the banking off-switch's behalf, remembering that we were the ones
+     * who stopped it so [resumeBubbleIfSuspended] can put it back when dictation is re-enabled.
+     */
+    fun suspendBubbleForBanking(ctx: Context) {
+        stopBubble(ctx) // clears the flag...
+        BubblePrefs.setSuspendedForBanking(ctx, true) // ...so set it after, not before.
+    }
+
+    /**
+     * Bring the bubble back if the banking off-switch was what stopped it. A no-op otherwise,
+     * which is what keeps this from overriding a user who wants the bubble off.
+     */
+    fun resumeBubbleIfSuspended(ctx: Context) {
+        if (!BubblePrefs.suspendedForBanking(ctx)) return
+        startBubble(ctx)
     }
 
     // ---- deep-link intents ----
