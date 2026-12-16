@@ -127,8 +127,51 @@ class BubbleView(context: Context) : View(context) {
         private const val GREEN = 0xFF3B9555.toInt()
     }
 
-    private val d = resources.displayMetrics.density
+    /**
+     * Density, multiplied by the user's size setting — so every dp in this file is a *design* dp
+     * and the whole bubble scales from one number.
+     *
+     * Deliberately not `View.setScaleX/Y` or a `canvas.scale`, the two obvious alternatives.
+     * [BubbleService] already owns the view's scaleX/scaleY and alpha as its show/hide animation,
+     * so a size setting parked there would fight the gating transition. Scaling the unit instead
+     * means the shapes are built at their final size, which also keeps the stroke widths and the
+     * "Copied" label crisp rather than magnified.
+     */
+    private var d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
+
+    /**
+     * Bubble size as a multiple of the 48dp design size; see [BubblePrefs.scale].
+     *
+     * Setting it re-tunes the paints whose stroke width and text size were baked in at
+     * construction, then asks for a relayout — [BubbleService] resizes the window to match, since
+     * the view only draws inside whatever bounds it is given.
+     */
+    var scale: Float = 1f
+        set(value) {
+            val v = BubblePrefs.clampScale(value)
+            if (field == v) return
+            field = v
+            d = resources.displayMetrics.density * v
+            retunePaints()
+            requestLayout()
+            invalidate()
+        }
+
+    /**
+     * How opaque the resting bubble draws, 0..1; see [BubblePrefs.opacity].
+     *
+     * Applied to [State.IDLE] and [State.LIFTED] only. The other four states say what the
+     * microphone is doing, and the whole point of the listening state is that "we are recording
+     * you" is unmistakable from the corner of the eye — honouring a 35% setting there would make
+     * the app quietly worse at the one thing it must never be subtle about. Idle is what the user
+     * is actually asking to fade, and the setting is still live the moment they let go of it.
+     */
+    var restOpacity: Float = 1f
+        set(value) {
+            val v = BubblePrefs.clampOpacity(value)
+            if (field != v) { field = v; invalidate() }
+        }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -197,6 +240,17 @@ class BubbleView(context: Context) : View(context) {
     }
 
     /**
+     * Re-apply the dp-derived paint values after [scale] changes. Everything else in this file
+     * calls [dp] while drawing and so scales on its own; these three are the exceptions, set once
+     * where the paint is declared.
+     */
+    private fun retunePaints() {
+        haloPaint.strokeWidth = dp(2f)
+        checkPaint.strokeWidth = dp(2.8f) * (22f / 24f)
+        labelPaint.textSize = dp(13f)
+    }
+
+    /**
      * Push a fresh microphone amplitude (0..32767); shifts the bars left. They glide to their
      * new heights over the next few frames rather than jumping; see [WaveformBars].
      *
@@ -228,6 +282,16 @@ class BubbleView(context: Context) : View(context) {
             barsSteppedAt = now
         }
 
+        // The user's opacity setting, over the resting states only; see [restOpacity]. Nests with
+        // the layer drawQuiet opens for [dim], so the two multiply - a dimmed idle bubble at 50%
+        // reads as half of its already-faded self, which is what dragging the slider looks like.
+        val resting = state == State.IDLE || state == State.LIFTED
+        val fade = if (resting && restOpacity < 1f) {
+            canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (restOpacity * 255).toInt())
+        } else {
+            -1
+        }
+
         when (state) {
             State.IDLE -> drawQuiet(canvas, dimmed = dim)
             State.LIFTED -> drawLifted(canvas)
@@ -236,6 +300,8 @@ class BubbleView(context: Context) : View(context) {
             State.INSERTED -> drawInserted(canvas, t)
             State.COPIED -> drawCopied(canvas, t)
         }
+
+        if (fade != -1) canvas.restoreToCount(fade)
 
         if (state == State.LISTENING || state == State.PROCESSING ||
             (state == State.INSERTED && t < 0.6f) || (state == State.COPIED && t < 0.4f)

@@ -24,6 +24,8 @@ object BubblePrefs {
     private const val KEY_SUSPENDED = "suspended_for_banking"
     private const val KEY_X = "x"
     private const val KEY_Y = "y"
+    private const val KEY_SCALE = "scale"
+    private const val KEY_OPACITY = "opacity"
 
     /** Sentinel for "never positioned", so a genuine 0 coordinate is not mistaken for unset. */
     const val UNSET = Int.MIN_VALUE
@@ -61,6 +63,63 @@ object BubblePrefs {
 
     fun setSuspendedForBanking(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_SUSPENDED, on).apply()
+    }
+
+    // ---- Appearance ----
+    //
+    // Size and resting opacity are the two things people ask to change about a floating overlay,
+    // and both are stored here rather than in the [Settings] DataStore for the same reason as the
+    // position: [BubbleService] reads them while building the window, before any coroutine the
+    // service could suspend in, and the Settings sliders write them on every drag.
+
+    /**
+     * Smallest the bubble may be made, as a multiple of its 48dp design size.
+     *
+     * 0.75 is a floor rather than a taste: it puts the circle at 36dp, already under the 48dp
+     * minimum touch target, and the bubble is a target you hit without looking. Letting it go
+     * smaller trades a setting people use once for a tap they miss every day.
+     */
+    const val MIN_SCALE = 0.75f
+
+    /** Largest, by the design's rule that the bubble is never bigger than a thumb (48dp -> 72dp). */
+    const val MAX_SCALE = 1.5f
+
+    /**
+     * Least opaque the bubble may be made at rest.
+     *
+     * A floor, because an overlay that cannot be seen can still be touched: the window keeps its
+     * full touch area whatever it draws, so a bubble at 0 opacity swallows taps at a spot the user
+     * can no longer find, and cannot be dragged to the dismiss target either. 0.35 is still faint
+     * enough to read as "out of the way" against both light and dark apps.
+     */
+    const val MIN_OPACITY = 0.35f
+
+    fun clampScale(v: Float): Float =
+        if (v.isNaN()) 1f else v.coerceIn(MIN_SCALE, MAX_SCALE)
+
+    fun clampOpacity(v: Float): Float =
+        if (v.isNaN()) 1f else v.coerceIn(MIN_OPACITY, 1f)
+
+    /**
+     * Bubble size as a multiple of the design's 48dp. Clamped on read as well as write, so a value
+     * left by an older or newer build — or a hand-edited prefs file — cannot produce a bubble that
+     * is off-screen or too small to hit.
+     */
+    fun scale(ctx: Context): Float = clampScale(prefs(ctx).getFloat(KEY_SCALE, 1f))
+
+    fun setScale(ctx: Context, v: Float) {
+        prefs(ctx).edit().putFloat(KEY_SCALE, clampScale(v)).apply()
+    }
+
+    /**
+     * How opaque the bubble is while resting. Applies to the idle and picked-up states only; see
+     * [BubbleView.restOpacity] for why the states that report what the microphone is doing ignore
+     * it.
+     */
+    fun opacity(ctx: Context): Float = clampOpacity(prefs(ctx).getFloat(KEY_OPACITY, 1f))
+
+    fun setOpacity(ctx: Context, v: Float) {
+        prefs(ctx).edit().putFloat(KEY_OPACITY, clampOpacity(v)).apply()
     }
 
     /** Last position the user dragged the bubble to, or [UNSET] before they ever moved it. */

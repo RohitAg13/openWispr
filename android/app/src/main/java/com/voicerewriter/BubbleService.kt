@@ -244,10 +244,26 @@ class BubbleService : Service() {
     private fun screenW(): Int = resources.displayMetrics.widthPixels
     private fun screenH(): Int = resources.displayMetrics.heightPixels
 
+    /**
+     * The user's size setting; see [BubblePrefs.scale]. Mirrored here rather than read from
+     * prefs on every geometry call, because the geometry helpers below run inside touch and
+     * animation frames.
+     */
+    private var bubbleScale = 1f
+
+    /**
+     * dp for the bubble's own box, scaled by [bubbleScale]. Separate from [dp] on purpose: the
+     * bubble scales, but the furniture around it does not. The 8dp edge inset, the 64dp dismiss
+     * target and the 80dp it sits above are all sized against the *screen* and the thumb, so
+     * scaling them with the bubble would move the dismiss target away from where the hand
+     * expects it and let a large bubble hang off the display.
+     */
+    private fun bdp(v: Float): Int = (v * density * bubbleScale).roundToInt()
+
     /** Content width for a state, in px (the drawn bubble, not the window). */
-    private fun contentW(state: BubbleView.State): Int = dp(BubbleView.widthDpFor(state))
-    private fun contentH(): Int = dp(BubbleView.HEIGHT_DP)
-    private fun pad(): Int = dp(BubbleView.PAD_DP)
+    private fun contentW(state: BubbleView.State): Int = bdp(BubbleView.widthDpFor(state))
+    private fun contentH(): Int = bdp(BubbleView.HEIGHT_DP)
+    private fun pad(): Int = bdp(BubbleView.PAD_DP)
 
     private fun windowW(state: BubbleView.State): Int = contentW(state) + 2 * pad()
     private fun windowH(): Int = contentH() + 2 * pad()
@@ -269,7 +285,14 @@ class BubbleService : Service() {
     private fun addBubble() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-        val view = BubbleView(this).apply { dark = isNightMode() }
+        bubbleScale = BubblePrefs.scale(this)
+        val view = BubbleView(this).apply {
+            dark = isNightMode()
+            // Before the window is measured, so the first frame is already the right size and
+            // opacity - the bubble must never be seen snapping from its default to the setting.
+            scale = bubbleScale
+            restOpacity = BubblePrefs.opacity(this@BubbleService)
+        }
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -764,6 +787,35 @@ class BubbleService : Service() {
     private fun isShown(): Boolean {
         val c = bubble ?: return false
         return attached && c.visibility == View.VISIBLE && c.alpha > 0.01f
+    }
+
+    /**
+     * Re-read the size and opacity settings and apply them to the live bubble.
+     *
+     * Called from the Settings sliders so the bubble changes under the user's finger — the
+     * setting is about how the bubble looks over *other* apps, so a preview drawn inside
+     * Settings would be the one place it does not matter. Resizing needs [redock] as well as the
+     * view: the window has to grow with the drawing, and a wider bubble has a different docked x.
+     */
+    fun refreshAppearance() = applyAppearance(BubblePrefs.scale(this), BubblePrefs.opacity(this))
+
+    /**
+     * Apply a size and opacity directly, without going through prefs.
+     *
+     * This is the one a slider calls while it is being dragged. The values are not persisted here
+     * on purpose: the drag produces one of these per frame, and `SharedPreferences.apply()` writes
+     * the whole file each time, so persisting per frame would mean a hundred rewrites for one
+     * decision. Settings saves once on release instead, and the service is told the final value
+     * again by that save.
+     */
+    fun applyAppearance(scale: Float, opacity: Float) {
+        mainHandler.post {
+            val v = bubble ?: return@post
+            bubbleScale = BubblePrefs.clampScale(scale)
+            v.scale = bubbleScale
+            v.restOpacity = opacity
+            redock(animate = false)
+        }
     }
 
     /** Re-read the gating preference and apply (e.g. after accessibility connects). */
