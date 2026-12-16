@@ -52,6 +52,8 @@ data class DictationEntry(
 
 /** All-time totals, derived independently of the (capped) feed. */
 data class DictationStats(
+    /** All-time finished dictations. Drives the rating gate; see [RatePrompt]. */
+    val total: Int,
     val totalWords: Long,
     val timeSavedMinutes: Double,
     val streakDays: Int,
@@ -145,7 +147,7 @@ object DictationHistory {
         val saved = words * (1.0 / TYPING_WPM - 1.0 / SPEAKING_WPM)
         val accept = if (total > 0) Math.round(p.getInt("accepted", 0) * 100.0 / total).toInt() else -1
         val onDev = if (total > 0) Math.round(p.getInt("ondevice", 0) * 100.0 / total).toInt() else -1
-        return DictationStats(words, saved, p.getInt("streak", 0), accept, onDev)
+        return DictationStats(total, words, saved, p.getInt("streak", 0), accept, onDev)
     }
 
     private fun bumpCounters(c: Context, e: DictationEntry) {
