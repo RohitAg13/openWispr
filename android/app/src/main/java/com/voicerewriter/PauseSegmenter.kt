@@ -58,7 +58,14 @@ class PauseSegmenter(
         if (prob >= speechProb) {
             spoke = true
             silenceStart = -1
-        } else if (prob < silenceProb && spoke) {
+        } else if (prob >= silenceProb) {
+            // In-between (0.35..0.5): quiet speech — a soft fricative, a word trailing off. It
+            // does not start a pause, and it must not be absorbed into one that is already
+            // running either. Without this, a 50 ms dip, 450 ms of quiet speech and another dip
+            // read as one 0.55 s "pause", and the cut lands mid-word: the cut point is the
+            // midpoint of silenceStart..frameEnd, which by then is inside the speech.
+            silenceStart = -1
+        } else if (spoke) {
             if (silenceStart < 0) silenceStart = frameStart
             if (frameEnd - silenceStart >= cutSilenceSamples && silenceStart - pieceStart >= minPieceSamples) {
                 return cutAt((silenceStart + frameEnd) / 2 / frame * frame)

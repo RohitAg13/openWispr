@@ -112,11 +112,15 @@ class AudioRecorder(private val context: Context) {
      * After [stop]: the audio after the last cut, or null if nothing was cut (then the whole
      * take is the only piece and the caller transcribes [stop]'s result as usual).
      */
+    // Volatile, like `recording` and `vadActive` above: all three are written on the recording
+    // thread and read on the caller's. The bounded `worker?.join(500)` in [stop] is the only
+    // happens-before edge between them, and on timeout there isn't one.
+    @Volatile
     var tail: ShortArray? = null
         private set
 
-    private var segmenter: PauseSegmenter? = null
-    private var lastCut = 0
+    @Volatile private var segmenter: PauseSegmenter? = null
+    @Volatile private var lastCut = 0
 
     /**
      * Start capturing. If [vadAutoStop] and the Silero model loads, [onAutoStop] is
@@ -239,6 +243,12 @@ class AudioRecorder(private val context: Context) {
     fun stop(): ShortArray? {
         if (!recording && record == null) return null
         recording = false
+        // Stand the segmenter down before the join, not after: the join is bounded, so on
+        // timeout the recording thread is still live and would otherwise be free to make one
+        // more cut while this method is draining chunks. `wasCutting` keeps what that flag was
+        // for, since the tail below still needs to know whether cutting ran this take.
+        val wasCutting = segmenter != null
+        segmenter = null
         try { worker?.join(500) } catch (_: InterruptedException) {}
         worker = null
         record?.let { r ->
@@ -246,8 +256,11 @@ class AudioRecorder(private val context: Context) {
             r.release()
         }
         record = null
-        val all = synchronized(chunks) { chunks.toList() }
-        chunks.clear()
+        // Drain and clear under one lock. Until pieces were added, the recording thread only
+        // ever *wrote* to chunks, so a racing clear was harmless; copyRange is the first reader,
+        // and a clear interleaving between its size check and its indexing would throw on the
+        // recording thread, which nothing catches.
+        val all = synchronized(chunks) { chunks.toList().also { chunks.clear() } }
         val total = all.sumOf { it.size }
         if (total < SAMPLE_RATE / 4) return null // < ~0.25s: nothing meaningful
         val full = ShortArray(total)
@@ -256,7 +269,7 @@ class AudioRecorder(private val context: Context) {
         // Pieces were handed over while recording: what is left is everything after the last
         // cut. Untrimmed on purpose — Parakeet handles silence, and a trim here could clip the
         // last word. If cutting was abandoned mid-take, the caller gets null and goes whole.
-        if (lastCut > 0 && segmenter != null) tail = full.copyOfRange(minOf(lastCut, total), total)
+        if (lastCut > 0 && wasCutting) tail = full.copyOfRange(minOf(lastCut, total), total)
         // VAD trim: keep just the speech region (with a little padding) — avoids
         // whisper hallucinating on trailing silence.
         if (speechStarted) {
