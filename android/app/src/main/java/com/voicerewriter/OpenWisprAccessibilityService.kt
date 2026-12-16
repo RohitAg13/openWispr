@@ -89,6 +89,37 @@ class OpenWisprAccessibilityService : AccessibilityService() {
             pkg != self && pkg !in NON_HOST_PACKAGES &&
                 !pkg.contains("inputmethod") && !pkg.contains("honeyboard")
 
+        private val LAUNCHER_PACKAGES = setOf(
+            "com.android.launcher", "com.sec.android.app.launcher",
+        )
+
+        /**
+         * Screens the bubble must never be drawn over, matched on the window's class name.
+         *
+         * Needed because the obvious signals don't work. Measured on a UPI PIN pad
+         * (Galaxy S25, Android 17): the field is a plain `android.widget.EditText` that
+         * reports `isEditable=true` and **`isPassword=false`**, its accessibility window is
+         * titled "GPay" exactly like the rest of the app, and it runs inside the payment
+         * app's own package — so node flags, window title and package all fail to tell it
+         * apart from an ordinary search box. The class name is the one thing that does.
+         *
+         * `org.npci.upi.security.pinactivitycomponent` is the NPCI Common Library, the
+         * shared PIN component every UPI app in India hosts in-process (GPay, PhonePe,
+         * Paytm, BHIM, bank apps), which is why one prefix covers the ecosystem.
+         *
+         * Matched as a prefix on the *package* portion of the class, not a substring
+         * search for words like "pin" or "password" — those collide with innocent class
+         * names (Pinterest, any Spinner screen) and would silently kill dictation there.
+         */
+        private val CREDENTIAL_SCREEN_PREFIXES = listOf(
+            "org.npci.upi.security.pinactivitycomponent",
+        )
+
+        private fun isCredentialScreen(cls: String?): Boolean {
+            cls ?: return false
+            return CREDENTIAL_SCREEN_PREFIXES.any { cls.startsWith(it) }
+        }
+
         /** True when the user has enabled the service in Accessibility settings. */
         val isEnabled: Boolean get() = instance != null
 
@@ -156,6 +187,11 @@ class OpenWisprAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         Log.i(TAG, "service connected")
+        // Re-enabling us in system Settings is how a user turns dictation back on after the
+        // banking off-switch. That switch also stopped the bubble, and nothing in system
+        // Settings can restart it, so this is the only place the other half can be restored.
+        // No-op unless the off-switch is what stopped it.
+        SetupUtils.resumeBubbleIfSuspended(this)
         // Now that focus detection is available, let the bubble switch to its
         // "only show on text fields" behavior (it starts always-visible without us).
         BubbleService.instance?.refreshGating()
@@ -164,6 +200,19 @@ class OpenWisprAccessibilityService : AccessibilityService() {
 
     /** Debounced re-check of whether a host text field is focused (drives the bubble). */
     private val fieldCheck = Runnable { evaluateFieldFocus() }
+
+    /**
+     * Whether the screen in front of the user is a credential entry screen (see
+     * [CREDENTIAL_SCREEN_PREFIXES]).
+     *
+     * A latch rather than something recomputed per check, because the accessibility
+     * window list exposes no activity name — only the window-state event carries the
+     * class, so the answer has to be remembered between events. Updated from host-app
+     * and launcher window changes only: the notification shade and the keyboard must
+     * not clear it, or pulling the shade down over a PIN pad and letting it go would
+     * bring the bubble straight back.
+     */
+    private var onCredentialScreen = false
 
     /**
      * Tell the bubble whether the user can currently type somewhere. Skips our own
@@ -187,14 +236,15 @@ class OpenWisprAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow ?: return
             if (root.packageName == packageName) return
             val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            val editable = f != null && f.isEditable
+            val editable = f != null && f.isEditable && !f.isPassword
             @Suppress("DEPRECATION") f?.recycle()
-            Log.d(TAG, "fieldFocus(fallback) editable=$editable")
-            BubbleService.instance?.setFieldFocused(editable)
+            Log.d(TAG, "fieldFocus(fallback) editable=$editable cred=$onCredentialScreen")
+            BubbleService.instance?.setFieldFocused(editable && !onCredentialScreen)
             return
         }
         var editable = false
         var imeOpen = false
+        var passwordFocused = false
         var ourModalActive = false
         for (w in wins) {
             // Checked before w.root, which an IME window need not give us at all.
@@ -208,14 +258,23 @@ class OpenWisprAccessibilityService : AccessibilityService() {
             }
             val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (f != null) {
-                if (f.isEditable) editable = true
+                if (f.isEditable) {
+                    if (f.isPassword) passwordFocused = true else editable = true
+                }
                 @Suppress("DEPRECATION") f.recycle()
             }
             if (editable) break
         }
         if (ourModalActive) return // leave the bubble as-is while our sheet is up
-        Log.d(TAG, "fieldFocus editable=$editable ime=$imeOpen host=$lastHostPackage")
-        BubbleService.instance?.setFieldFocused(editable || imeOpen)
+        // A veto, not another OR'd signal: on a credential screen the keyboard is
+        // usually open, so `imeOpen` alone would put the bubble back up.
+        val sensitive = passwordFocused || onCredentialScreen
+        Log.d(
+            TAG,
+            "fieldFocus editable=$editable ime=$imeOpen pw=$passwordFocused " +
+                "cred=$onCredentialScreen host=$lastHostPackage",
+        )
+        BubbleService.instance?.setFieldFocused(!sensitive && (editable || imeOpen))
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -224,7 +283,26 @@ class OpenWisprAccessibilityService : AccessibilityService() {
         // dictation pipeline can adapt normalization to code/terminal fields.
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString()
-            if (pkg != null && isHostPackage(pkg, packageName)) lastHostPackage = pkg
+            if (pkg != null && isHostPackage(pkg, packageName)) {
+                lastHostPackage = pkg
+                onCredentialScreen = isCredentialScreen(event.className?.toString())
+                if (onCredentialScreen) {
+                    // Hide now, without waiting for the 120 ms debounce below. The bubble is
+                    // usually already up from the screen the user came *from* — a payment
+                    // summary with a focused field — so by the time a debounced re-check runs,
+                    // it has already been composited over the PIN pad for a visible moment.
+                    // Measured as a one-sample flash before this line existed.
+                    //
+                    // Safe to short-circuit in this direction only: hiding early costs at most
+                    // a bubble that reappears 120 ms later, while showing early is what would
+                    // need the full window scan to get right.
+                    BubbleService.instance?.setFieldFocused(false)
+                }
+            } else if (pkg in LAUNCHER_PACKAGES) {
+                // Going home ends the payment flow; without this the latch would stay
+                // set and suppress the bubble in the launcher's own search field.
+                onCredentialScreen = false
+            }
         }
         // Drive the field-gated bubble: re-check focus on any event that can change it
         // (coalesced — content-changed and windows-changed both fire in bursts).
