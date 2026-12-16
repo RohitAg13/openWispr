@@ -132,6 +132,9 @@ class RewriteActivity : ComponentActivity() {
 
     private lateinit var repo: SettingsRepository
     private lateinit var audioRecorder: AudioRecorder
+
+    /** Transcribes the current take in pieces while it records; see [LiveTranscriber]. */
+    private var liveStt: LiveTranscriber? = null
     private val sourceState = mutableStateOf("") // selection (PROCESS_TEXT) or clipboard text
     private var readOnly: Boolean = false
     private var processTextMode: Boolean = false // launched from the selection toolbar
@@ -233,6 +236,7 @@ class RewriteActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         audioRecorder.cancel()
+        liveStt?.cancel()
         // Hand any unsettled recording back: with nothing live working on it, it reads as
         // unfinished and Home offers a retry. Nothing is written — absence of a result is
         // already the truth on disk.
@@ -631,7 +635,13 @@ class RewriteActivity : ComponentActivity() {
          * attempt and every retry — a retry must not be a second, subtly different code path.
          * [recId] names the durable copy; the cloud backend uploads that exact file.
          */
-        fun runTranscription(s: Settings, samples: ShortArray, recId: String?) {
+        fun runTranscription(
+            s: Settings,
+            samples: ShortArray,
+            recId: String?,
+            live: LiveTranscriber? = null,
+            tail: ShortArray? = null,
+        ) {
             error = null; notice = null; output = ""; finalText = ""
             recId?.let { PendingAudio.claim(it) }
             pendingId = recId
@@ -642,11 +652,27 @@ class RewriteActivity : ComponentActivity() {
                     // Personal vocab biases decoding (B3) on both backends, then snaps
                     // remaining near-misses afterward (B2).
                     val bias = if (vocab.isEmpty()) null else VocabCorrector.biasPrompt(vocab)
+                    val t0 = System.nanoTime()
                     val raw = if (s.sttProvider == "local") {
-                        OnDeviceStt.transcribe(this@RewriteActivity, s, WavIo.toFloats(samples), bias)
+                        suspend fun whole() =
+                            OnDeviceStt.transcribe(this@RewriteActivity, s, WavIo.toFloats(samples), bias)
+                        // Most of the take was transcribed while it was spoken; only the tail is
+                        // left. Any failure there costs time, not words: decode the whole take.
+                        if (live != null && tail != null) {
+                            try { live.finish(tail) } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                android.util.Log.w("RewriteActivity", "live transcription failed, decoding whole", e)
+                                live.cancel()
+                                whole()
+                            }
+                        } else whole()
                     } else {
                         SttEngine.transcribe(s, PendingAudio.wavFile(this@RewriteActivity, recId!!), bias)
                     }
+                    android.util.Log.i(
+                        "RewriteActivity",
+                        "stt after stop=${(System.nanoTime() - t0) / 1_000_000}ms live=${live != null && tail != null}",
+                    )
                     // On a transliterating model, protect the Hindi function words by name.
                     // Learned entries like "mean", "by", "home" and "honey" otherwise swallow
                     // main, mein, bhai, hoon and thik. Names still get corrected at any length,
@@ -683,6 +709,14 @@ class RewriteActivity : ComponentActivity() {
             ampJob?.cancel()
             BubbleService.instance?.showIdle()
             val samples = audioRecorder.stop()
+            // Pieces were cut and are decoding: hand the tail over. Otherwise (a short take, or
+            // cutting was abandoned) the live transcriber has nothing to add; drop it.
+            val tail = audioRecorder.tail
+            // sttProvider re-checked for the same reason as in DictationController.stop(): a
+            // mid-take switch to a cloud engine would otherwise strand the "live-stt" thread.
+            val live = liveStt?.takeIf { tail != null && samples != null && s.sttProvider == "local" }
+            if (live == null) liveStt?.cancel()
+            liveStt = null
             if (samples == null) {
                 error = "Didn't catch any audio. Tap and speak a little longer."
                 stage = Stage.ERROR
@@ -704,7 +738,7 @@ class RewriteActivity : ComponentActivity() {
                 stage = Stage.ERROR
                 return
             }
-            runTranscription(s, samples, rec?.id)
+            runTranscription(s, samples, rec?.id, live, tail)
         }
 
         fun startRecording(s: Settings) {
@@ -727,8 +761,20 @@ class RewriteActivity : ComponentActivity() {
             // auto-stop firing on a mid-sentence pause would cut the user off while they are
             // still visibly holding the button down.
             val useVad = s.vadAutoStop && !pushToTalk
+            liveStt?.cancel()
+            liveStt = if (LiveTranscriber.applies(this@RewriteActivity, s)) {
+                LiveTranscriber(this@RewriteActivity, s) {
+                    VocabRepository(this@RewriteActivity).get().let { v ->
+                        if (v.isEmpty()) null else VocabCorrector.biasPrompt(v)
+                    }
+                }
+            } else null
+            audioRecorder.onPiece = liveStt?.let { l -> { piece: ShortArray -> l.submit(piece) } }
             try { audioRecorder.start(vadAutoStop = useVad, onAutoStop = { stopRecording(s) }) }
-            catch (e: Exception) { error = e.message ?: "Couldn't start the mic."; stage = Stage.ERROR; return }
+            catch (e: Exception) {
+                liveStt?.cancel(); liveStt = null
+                error = e.message ?: "Couldn't start the mic."; stage = Stage.ERROR; return
+            }
             stage = Stage.RECORDING
             BubbleService.instance?.showRecording()
             BubbleService.recordingStopper = { stopRecording(s) }
@@ -807,6 +853,7 @@ class RewriteActivity : ComponentActivity() {
             BubbleService.recordingStopper = null
             BubbleService.instance?.showIdle()
             audioRecorder.cancel()
+            liveStt?.cancel(); liveStt = null
             pendingId?.let { id ->
                 val ctx = applicationContext
                 pendingId = null

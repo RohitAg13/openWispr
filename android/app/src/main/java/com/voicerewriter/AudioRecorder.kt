@@ -101,6 +101,28 @@ class AudioRecorder(private val context: Context) {
     fun amplitude(): Int = lastPeak
 
     /**
+     * Set before [start] to have the take cut at pauses while it is recorded ([PauseSegmenter]):
+     * each finished piece is handed here, on the recording thread, so it can be transcribed
+     * while the user is still talking. Keep it quick (queue the work). Null: no cutting, and
+     * the take is only available whole from [stop], as before.
+     */
+    var onPiece: ((ShortArray) -> Unit)? = null
+
+    /**
+     * After [stop]: the audio after the last cut, or null if nothing was cut (then the whole
+     * take is the only piece and the caller transcribes [stop]'s result as usual).
+     */
+    // Volatile, like `recording` and `vadActive` above: all three are written on the recording
+    // thread and read on the caller's. The bounded `worker?.join(500)` in [stop] is the only
+    // happens-before edge between them, and on timeout there isn't one.
+    @Volatile
+    var tail: ShortArray? = null
+        private set
+
+    @Volatile private var segmenter: PauseSegmenter? = null
+    @Volatile private var lastCut = 0
+
+    /**
      * Start capturing. If [vadAutoStop] and the Silero model loads, [onAutoStop] is
      * invoked (on the main thread) once the speaker has paused, and silence is
      * trimmed from the result.
@@ -116,8 +138,15 @@ class AudioRecorder(private val context: Context) {
         lastSpeechSample = 0
         autoStopFired = false
         speechSamples = 0
-        vad = if (vadAutoStop) SileroVad.shared(context)?.also { it.reset() } else null
-        vadActive = vad != null
+        tail = null
+        lastCut = 0
+        segmenter = if (onPiece != null) PauseSegmenter() else null
+        // Cutting needs the VAD even without auto-stop. vadActive stays about auto-stop only:
+        // it is what tells the user "I'll stop when you pause".
+        vad = if (vadAutoStop || segmenter != null) SileroVad.shared(context)?.also { it.reset() } else null
+        if (vad == null) segmenter = null
+        vadActive = vadAutoStop && vad != null
+        val autoStop = vadActive
 
         val frame = SileroVad.CHUNK // 512 samples; small reads → responsive VAD
         val minBuf = max(
@@ -152,13 +181,41 @@ class AudioRecorder(private val context: Context) {
                 lastPeak = peak
                 synchronized(chunks) { chunks.add(buf.copyOf(n)) }
                 totalSamples += n
+                if (n != frame) segmenter = null // cut points assume whole frames; finish this take whole
                 if (vadInst != null && n == frame) {
                     val f = FloatArray(frame) { buf[it] / 32768f }
                     val prob = try { vadInst.process(f) } catch (_: Exception) { 0f }
-                    updateVad(prob, totalSamples, onAutoStop)
+                    if (autoStop) updateVad(prob, totalSamples, onAutoStop)
+                    segmenter?.offer(prob)?.takeIf { it > 0 }?.let { cut -> handOver(cut) }
                 }
             }
         }.also { it.start() }
+    }
+
+    /** Copy the samples from the previous cut up to [cut] and hand them to [onPiece]. */
+    private fun handOver(cut: Int) {
+        val piece = copyRange(lastCut, cut) ?: return
+        lastCut = cut
+        try { onPiece?.invoke(piece) } catch (e: Exception) {
+            android.util.Log.w("AudioRecorder", "onPiece failed; finishing this take whole", e)
+            segmenter = null
+        }
+    }
+
+    /** Samples [from, to) of the take so far. Every chunk is one whole frame while cutting. */
+    private fun copyRange(from: Int, to: Int): ShortArray? {
+        if (to <= from) return null
+        val frame = SileroVad.CHUNK
+        val out = ShortArray(to - from)
+        synchronized(chunks) {
+            if (to / frame > chunks.size) return null
+            var off = 0
+            for (k in from / frame until to / frame) {
+                chunks[k].copyInto(out, off)
+                off += frame
+            }
+        }
+        return out
     }
 
     /** Speech-end detection: fire [onAutoStop] once the speaker pauses. */
@@ -186,6 +243,12 @@ class AudioRecorder(private val context: Context) {
     fun stop(): ShortArray? {
         if (!recording && record == null) return null
         recording = false
+        // Stand the segmenter down before the join, not after: the join is bounded, so on
+        // timeout the recording thread is still live and would otherwise be free to make one
+        // more cut while this method is draining chunks. `wasCutting` keeps what that flag was
+        // for, since the tail below still needs to know whether cutting ran this take.
+        val wasCutting = segmenter != null
+        segmenter = null
         try { worker?.join(500) } catch (_: InterruptedException) {}
         worker = null
         record?.let { r ->
@@ -193,13 +256,20 @@ class AudioRecorder(private val context: Context) {
             r.release()
         }
         record = null
-        val all = synchronized(chunks) { chunks.toList() }
-        chunks.clear()
+        // Drain and clear under one lock. Until pieces were added, the recording thread only
+        // ever *wrote* to chunks, so a racing clear was harmless; copyRange is the first reader,
+        // and a clear interleaving between its size check and its indexing would throw on the
+        // recording thread, which nothing catches.
+        val all = synchronized(chunks) { chunks.toList().also { chunks.clear() } }
         val total = all.sumOf { it.size }
         if (total < SAMPLE_RATE / 4) return null // < ~0.25s: nothing meaningful
         val full = ShortArray(total)
         var off = 0
         for (c in all) { c.copyInto(full, off); off += c.size }
+        // Pieces were handed over while recording: what is left is everything after the last
+        // cut. Untrimmed on purpose — Parakeet handles silence, and a trim here could clip the
+        // last word. If cutting was abandoned mid-take, the caller gets null and goes whole.
+        if (lastCut > 0 && wasCutting) tail = full.copyOfRange(minOf(lastCut, total), total)
         // VAD trim: keep just the speech region (with a little padding) — avoids
         // whisper hallucinating on trailing silence.
         if (speechStarted) {

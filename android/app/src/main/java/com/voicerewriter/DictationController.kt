@@ -123,6 +123,9 @@ class DictationController(
     var feedback: Feedback? = null
 
     private val recorder = AudioRecorder(appContext)
+
+    /** Transcribes the current take in pieces while it records; see [LiveTranscriber]. */
+    private var live: LiveTranscriber? = null
     private var streamJob: Job? = null
     private var ampJob: Job? = null
 
@@ -178,9 +181,17 @@ class DictationController(
 
         recStartMs = System.currentTimeMillis()
         val useVad = settings.vadAutoStop && !holdToTalk
+        live?.cancel()
+        live = if (LiveTranscriber.applies(appContext, settings)) {
+            LiveTranscriber(appContext, settings) {
+                VocabRepository(appContext).get().let { v -> if (v.isEmpty()) null else VocabCorrector.biasPrompt(v) }
+            }
+        } else null
+        recorder.onPiece = live?.let { l -> { piece: ShortArray -> l.submit(piece) } }
         try {
             recorder.start(vadAutoStop = useVad, onAutoStop = { stop(settings) })
         } catch (e: Exception) {
+            live?.cancel(); live = null
             fail(e.message ?: "Couldn't start the mic.")
             return
         }
@@ -206,6 +217,15 @@ class DictationController(
         feedback?.onRecordingStopped()
 
         val samples = recorder.stop()
+        // Pieces were cut and are decoding: hand the tail over. Otherwise drop the transcriber.
+        val tail = recorder.tail
+        // sttProvider is re-checked, not assumed: `live` was created from the settings at
+        // start, and if the engine was switched to a cloud one mid-take, transcribe() takes the
+        // SttEngine branch and would never finish() or cancel() this — leaving a non-daemon
+        // "live-stt" thread decoding pieces for the rest of the process's life.
+        val liveTake = live?.takeIf { tail != null && samples != null && settings.sttProvider == "local" }
+        if (liveTake == null) live?.cancel()
+        live = null
         if (samples == null) {
             fail("Didn't catch any audio. Tap and speak a little longer.")
             return
@@ -225,7 +245,7 @@ class DictationController(
             fail("Couldn't save the recording. Free up some storage and try again.")
             return
         }
-        transcribe(settings, samples, rec?.id)
+        transcribe(settings, samples, rec?.id, liveTake, tail)
     }
 
     /** Re-run the saved audio, optionally after the user switched engine. */
@@ -248,6 +268,7 @@ class DictationController(
         streamJob?.cancel(); ampJob?.cancel()
         feedback?.onRecordingStopped()
         recorder.cancel()
+        live?.cancel(); live = null
         pendingId?.let { id ->
             val ctx = appContext
             pendingId = null
@@ -264,7 +285,13 @@ class DictationController(
      * retry — a retry must not be a second, subtly different code path. [recId] names the
      * durable copy; the cloud backend uploads that exact file.
      */
-    private fun transcribe(settings: Settings, samples: ShortArray, recId: String?) {
+    private fun transcribe(
+        settings: Settings,
+        samples: ShortArray,
+        recId: String?,
+        liveTake: LiveTranscriber? = null,
+        tail: ShortArray? = null,
+    ) {
         _error.value = null; _notice.value = null; _output.value = ""
         recId?.let { PendingAudio.claim(it) }
         pendingId = recId
@@ -276,7 +303,17 @@ class DictationController(
                 // near-misses afterward.
                 val bias = if (vocab.isEmpty()) null else VocabCorrector.biasPrompt(vocab)
                 val raw = if (settings.sttProvider == "local") {
-                    OnDeviceStt.transcribe(appContext, settings, WavIo.toFloats(samples), bias)
+                    suspend fun whole() = OnDeviceStt.transcribe(appContext, settings, WavIo.toFloats(samples), bias)
+                    // Most of the take was decoded while it was spoken; only the tail is left.
+                    // A failure there costs time, not words: decode the whole take instead.
+                    if (liveTake != null && tail != null) {
+                        try { liveTake.finish(tail) } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            android.util.Log.w("DictationController", "live transcription failed, decoding whole", e)
+                            liveTake.cancel()
+                            whole()
+                        }
+                    } else whole()
                 } else {
                     SttEngine.transcribe(settings, PendingAudio.wavFile(appContext, recId!!), bias)
                 }
