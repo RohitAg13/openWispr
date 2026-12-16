@@ -712,7 +712,9 @@ class RewriteActivity : ComponentActivity() {
             // Pieces were cut and are decoding: hand the tail over. Otherwise (a short take, or
             // cutting was abandoned) the live transcriber has nothing to add; drop it.
             val tail = audioRecorder.tail
-            val live = liveStt?.takeIf { tail != null && samples != null }
+            // sttProvider re-checked for the same reason as in DictationController.stop(): a
+            // mid-take switch to a cloud engine would otherwise strand the "live-stt" thread.
+            val live = liveStt?.takeIf { tail != null && samples != null && s.sttProvider == "local" }
             if (live == null) liveStt?.cancel()
             liveStt = null
             if (samples == null) {

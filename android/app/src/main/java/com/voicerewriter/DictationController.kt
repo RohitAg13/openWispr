@@ -219,7 +219,11 @@ class DictationController(
         val samples = recorder.stop()
         // Pieces were cut and are decoding: hand the tail over. Otherwise drop the transcriber.
         val tail = recorder.tail
-        val liveTake = live?.takeIf { tail != null && samples != null }
+        // sttProvider is re-checked, not assumed: `live` was created from the settings at
+        // start, and if the engine was switched to a cloud one mid-take, transcribe() takes the
+        // SttEngine branch and would never finish() or cancel() this — leaving a non-daemon
+        // "live-stt" thread decoding pieces for the rest of the process's life.
+        val liveTake = live?.takeIf { tail != null && samples != null && settings.sttProvider == "local" }
         if (liveTake == null) live?.cancel()
         live = null
         if (samples == null) {

@@ -59,6 +59,34 @@ class PauseSegmenterTest {
         assertEquals(emptyList<Int>(), s.feed(2.0, 0.4f))
     }
 
+    /**
+     * The in-between band must also *end* a pause that is already running, not just decline to
+     * start one. A 50 ms dip, 450 ms of quiet speech and a second dip otherwise read as one
+     * 0.55 s pause, and the cut — the midpoint of the run — lands inside the quiet speech,
+     * splitting a word across two pieces.
+     */
+    @Test fun inBetweenProbabilitiesEndAPauseAlreadyRunning() {
+        val s = PauseSegmenter()
+        s.feed(5.0, 0.9f)
+        val cuts = s.feed(0.05, 0.2f) + s.feed(0.45, 0.45f) + s.feed(0.05, 0.2f)
+        assertEquals("quiet speech is not a pause; nothing here may be cut", emptyList<Int>(), cuts)
+    }
+
+    /** ...and once real silence follows, the pause is timed from there, not from the first dip. */
+    @Test fun aPauseIsTimedFromTheSilenceThatFollowsQuietSpeech() {
+        val s = PauseSegmenter()
+        s.feed(5.0, 0.9f)
+        s.feed(0.05, 0.2f)
+        s.feed(0.45, 0.45f)
+        val quietSpeechEnd = frames(5.5) * frame
+        val cuts = s.feed(1.0, 0.02f)
+        assertEquals(1, cuts.size)
+        assertTrue(
+            "cut ${cuts[0]} must sit in the real silence, after the quiet speech at $quietSpeechEnd",
+            cuts[0] >= quietSpeechEnd,
+        )
+    }
+
     @Test fun speechWithoutPausesIsCutAtItsQuietestFrameBeforeTheCap() {
         val s = PauseSegmenter()
         val cuts = ArrayList<Int>()
