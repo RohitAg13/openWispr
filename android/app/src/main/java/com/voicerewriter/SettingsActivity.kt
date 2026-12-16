@@ -81,6 +81,7 @@ import com.voicerewriter.ui.OpenWisprTheme
 import com.voicerewriter.ui.SunsetBrush
 import com.voicerewriter.ui.Wordmark
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Settings, redesigned to the OpenWispr Settings spec: a sectioned, on-device-first
@@ -110,6 +111,8 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
 
     // permissions / setup
     var bubbleOn by remember { mutableStateOf(BubbleService.isRunning || BubblePrefs.enabled(context)) }
+    var bubbleScale by remember { mutableFloatStateOf(BubblePrefs.scale(context)) }
+    var bubbleOpacity by remember { mutableFloatStateOf(BubblePrefs.opacity(context)) }
     var a11yEnabled by remember { mutableStateOf(false) }
     var showA11yConsent by remember { mutableStateOf(false) }
     var notifOn by remember { mutableStateOf(true) }
@@ -568,6 +571,33 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         else "Appear only when you can type",
                         bubbleOnlyOnFields,
                     ) { bubbleOnlyOnFields = it; persist() }
+                    Divider()
+                    // Both sliders write on release, not on every frame, but push the value to the
+                    // running service as the finger moves: the bubble lives over *other* apps, so
+                    // the only honest preview is the real one, behind this screen.
+                    SliderRow(
+                        title = "Size",
+                        subtitle = "How big the bubble is",
+                        value = bubbleScale,
+                        range = BubblePrefs.MIN_SCALE..BubblePrefs.MAX_SCALE,
+                        // Six 0.125 steps rather than a free slide. A bubble size is a thing you
+                        // set once and occasionally want to put back, and a continuous multiplier
+                        // cannot be returned to 1.00x by hand - it lands on 1.03x and stays there.
+                        steps = 5,
+                        readout = "%.2fx".format(bubbleScale),
+                        onChange = { bubbleScale = it; BubbleService.instance?.applyAppearance(it, bubbleOpacity) },
+                        onDone = { BubblePrefs.setScale(context, bubbleScale) },
+                    )
+                    SliderRow(
+                        title = "Opacity",
+                        subtitle = "How solid it looks at rest · stays fully visible while recording",
+                        value = bubbleOpacity,
+                        range = BubblePrefs.MIN_OPACITY..1f,
+                        steps = 12, // 5% apart, so the readout never shows a number you can't hit again
+                        readout = "${(bubbleOpacity * 100).roundToInt()}%",
+                        onChange = { bubbleOpacity = it; BubbleService.instance?.applyAppearance(bubbleScale, it) },
+                        onDone = { BubblePrefs.setOpacity(context, bubbleOpacity) },
+                    )
                 }
             }
 
@@ -1046,6 +1076,40 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChang
         }
         Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/**
+ * A labelled slider with a live readout, laid out to match [ToggleRow] so the bubble card reads as
+ * one list rather than a list with two sliders bolted under it.
+ */
+@Composable
+private fun SliderRow(
+    title: String,
+    subtitle: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    readout: String,
+    onChange: (Float) -> Unit,
+    onDone: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(readout, style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            onValueChangeFinished = onDone,
+            valueRange = range,
+            steps = steps,
+        )
     }
 }
 
