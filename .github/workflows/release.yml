@@ -174,9 +174,13 @@ jobs:
           printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
           PLAY_JSON_KEY_FILE="$RUNNER_TEMP/play.json" bundle exec ruby fastlane/track_state.rb
 
-      # Staged at 20% (see the promote_production lane) — Play has no rollback, so the only
-      # recovery from a bad production release is halting the rollout, which needs there to be
-      # a rollout to halt. Raise it in the Play Console once the crash rate looks sane.
+      # Full rollout. `promote_production` defaults to 20% because Play has no rollback — the
+      # only recovery from a bad production release is halting the rollout, and you can only
+      # halt a rollout that is still staged. We pass rollout:1.0 anyway: every staged release
+      # so far has needed a human to open the Play Console days later and raise it by hand, and
+      # a release stuck at 20% reaches four in five users not at all. The trade is explicit —
+      # recovery from a bad build is now a hotfix with a higher versionCode, not a halt. Change
+      # this line back to a bare `promote_production` to go back to staging at 20%.
       #
       # No retry loop. There used to be one, on the theory that Play's edit API is
       # read-after-write eventually consistent. The v1.4.0 timestamps disproved it: attempts at
@@ -196,7 +200,7 @@ jobs:
         run: |
           printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
           export PLAY_JSON_KEY_FILE="$RUNNER_TEMP/play.json"
-          bundle exec fastlane promote_production
+          bundle exec fastlane promote_production rollout:1.0
 
       # The step that makes a release prove itself. `promote_track` reports success in about
       # three seconds whether or not it moved anything, so for #58's whole four-release life a

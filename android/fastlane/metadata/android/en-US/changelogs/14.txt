@@ -1,0 +1,5 @@
+Settings got a rebuild. It was one long page of everything; it is now a short list where every row tells you its current setting.
+
+• The permission check is always on screen. Dictation stops working when Android quietly revokes accessibility — now you can see that instead of guessing.
+• Your dictation language is the first thing on the voice page, not the fourth.
+• OpenWispr now tells you in the app when there is a new version.

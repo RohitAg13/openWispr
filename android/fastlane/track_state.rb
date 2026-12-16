@@ -64,8 +64,9 @@ def read_tracks(svc)
 end
 
 # A release counts as serving if Play has it live at all: "completed" is a full rollout,
-# "inProgress" is a staged one (ours ships at 20%). "draft" and "halted" deliberately do not
-# count — a draft reaches nobody, and a halted rollout is one somebody stopped on purpose.
+# "inProgress" is a staged one. release.yml promotes at rollout:1.0, so ours land as
+# "completed"; the staged case stays supported because the lane still defaults to 20% when
+# a promote is run by hand. "draft" and "halted" deliberately do not count — a draft reaches nobody, and a halted rollout is one somebody stopped on purpose.
 SERVING = %w[completed inProgress].freeze
 
 def serving_release(tracks, version_code)
