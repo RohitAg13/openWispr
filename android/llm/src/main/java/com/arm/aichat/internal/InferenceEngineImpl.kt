@@ -50,6 +50,23 @@ internal class InferenceEngineImpl private constructor(
     companion object {
         private val TAG = InferenceEngineImpl::class.java.simpleName
 
+        /**
+         * Inference timings, on their own tag so a run can be pulled with
+         * `adb logcat -s AiChatPerf` without the rest of the engine's chatter.
+         *
+         * Prefill and decode are measured apart because they scale differently: prefill runs the
+         * whole prompt through in batches, decode runs one token at a time, and a token of each
+         * costs nothing like the other. The system prompt is timed apart from the user turn for
+         * the same reason the native layer counts them apart -- see ai_chat.cpp.
+         */
+        private const val PERF_TAG = "AiChatPerf"
+
+        private fun perfRate(tokens: Int, nanos: Long): String =
+            if (nanos <= 0L || tokens <= 0) "n/a"
+            else "%.1f tok/s".format(tokens * 1_000_000_000.0 / nanos)
+
+        private fun perfMs(nanos: Long): Long = nanos / 1_000_000
+
         @Volatile
         private var instance: InferenceEngine? = null
 
@@ -104,6 +121,12 @@ internal class InferenceEngineImpl private constructor(
     private external fun generateNextToken(): String?
 
     @FastNative
+    /** Token count of the most recent system-prompt prefill. See [PERF_TAG]. */
+    private external fun lastSystemPromptTokenCount(): Int
+
+    /** Token count of the most recent user-prompt prefill. See [PERF_TAG]. */
+    private external fun lastUserPromptTokenCount(): Int
+
     private external fun unload()
 
     @FastNative
@@ -164,6 +187,7 @@ internal class InferenceEngineImpl private constructor(
                 Log.i(TAG, "Loading model... \n$pathToModel")
                 _readyForSystemPrompt = false
                 _state.value = InferenceEngine.State.LoadingModel
+                val tLoad0 = System.nanoTime()
                 load(pathToModel).let {
                     // TODO-han.yin: find a better way to pass other error codes
                     if (it != 0) throw UnsupportedArchitectureException()
@@ -172,6 +196,7 @@ internal class InferenceEngineImpl private constructor(
                     if (it != 0) throw IOException("Failed to prepare resources")
                 }
                 Log.i(TAG, "Model loaded!")
+                Log.i(PERF_TAG, "load=${perfMs(System.nanoTime() - tLoad0)}ms model=${File(pathToModel).name}")
                 _readyForSystemPrompt = true
 
                 _cancelGeneration = false
@@ -199,6 +224,7 @@ internal class InferenceEngineImpl private constructor(
             Log.i(TAG, "Sending system prompt...")
             _readyForSystemPrompt = false
             _state.value = InferenceEngine.State.ProcessingSystemPrompt
+            val tSys0 = System.nanoTime()
             processSystemPrompt(prompt).let { result ->
                 if (result != 0) {
                     RuntimeException("Failed to process system prompt: $result").also {
@@ -207,7 +233,13 @@ internal class InferenceEngineImpl private constructor(
                     }
                 }
             }
+            val sysNanos = System.nanoTime() - tSys0
+            val sysTokens = lastSystemPromptTokenCount()
             Log.i(TAG, "System prompt processed! Awaiting user prompt...")
+            Log.i(
+                PERF_TAG,
+                "sysPrefill=${perfMs(sysNanos)}ms tokens=$sysTokens (${perfRate(sysTokens, sysNanos)})",
+            )
             _state.value = InferenceEngine.State.ModelReady
         }
 
@@ -228,20 +260,49 @@ internal class InferenceEngineImpl private constructor(
             _readyForSystemPrompt = false
             _state.value = InferenceEngine.State.ProcessingUserPrompt
 
+            val tPrefill0 = System.nanoTime()
             processUserPrompt(message, predictLength).let { result ->
                 if (result != 0) {
                     Log.e(TAG, "Failed to process user prompt: $result")
                     return@flow
                 }
             }
+            val prefillNanos = System.nanoTime() - tPrefill0
+            val promptTokens = lastUserPromptTokenCount()
 
             Log.i(TAG, "User prompt processed. Generating assistant prompt...")
             _state.value = InferenceEngine.State.Generating
+            // Only the native call is timed, not the emit: the collector runs on another
+            // dispatcher (see flowOn below), so including the handoff would charge downstream UI
+            // work to decode. `genTokens` counts native steps, including the empty strings a
+            // multi-byte UTF-8 character is assembled from, because each of those is still a
+            // decode step -- it is not a count of the characters the user ends up seeing.
+            var decodeNanos = 0L
+            var genTokens = 0
+            var firstTokenNanos = 0L
             while (!_cancelGeneration) {
-                generateNextToken()?.let { utf8token ->
-                    if (utf8token.isNotEmpty()) emit(utf8token)
-                } ?: break
+                val tTok0 = System.nanoTime()
+                val token = generateNextToken()
+                decodeNanos += System.nanoTime() - tTok0
+                if (token == null) break
+                genTokens++
+                if (firstTokenNanos == 0L) firstTokenNanos = decodeNanos
+                if (token.isNotEmpty()) emit(token)
             }
+            Log.i(
+                PERF_TAG,
+                "prefill=${perfMs(prefillNanos)}ms tokens=$promptTokens " +
+                    "(${perfRate(promptTokens, prefillNanos)}) | " +
+                    "decode=${perfMs(decodeNanos)}ms tokens=$genTokens " +
+                    "(${perfRate(genTokens, decodeNanos)}) firstTok=${perfMs(firstTokenNanos)}ms | " +
+                    "prefillShare=${
+                        if (prefillNanos + decodeNanos > 0L) {
+                            "%.1f%%".format(100.0 * prefillNanos / (prefillNanos + decodeNanos))
+                        } else {
+                            "n/a"
+                        }
+                    }",
+            )
             if (_cancelGeneration) {
                 Log.i(TAG, "Assistant generation aborted per requested.")
             } else {

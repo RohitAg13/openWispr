@@ -23,6 +23,9 @@ import kotlinx.coroutines.sync.withLock
  */
 object LocalLlmEngine {
 
+    /** Shared with the engine's own timings so one logcat filter catches the whole stage. */
+    private const val PERF_TAG = "AiChatPerf"
+
     private val mutex = Mutex()
 
     /** Cap output to roughly the input size so a looping model can't ramble. */
@@ -57,7 +60,15 @@ object LocalLlmEngine {
         }
         val engine = AiChat.getInferenceEngine(context.applicationContext)
 
+        // The whole polish stage is timed here, and the engine logs its own prefill/decode split
+        // on the AiChatPerf tag. Both are needed to read the result: this number minus the
+        // engine's prefill+decode is what the per-call teardown and reload below actually costs,
+        // which is the thing to know before optimizing anything inside inference.
+        val tStage0 = System.nanoTime()
+        var setupNanos = 0L
+
         mutex.withLock {
+            val tSetup0 = System.nanoTime()
             awaitReady(engine)
             // Fresh load every time → independent rewrites + known-good engine state.
             if (engine.state.value is InferenceEngine.State.ModelReady) {
@@ -66,7 +77,9 @@ object LocalLlmEngine {
             }
             engine.loadModel(file.absolutePath)
             engine.setSystemPrompt(system) // must be right after load
+            setupNanos = System.nanoTime() - tSetup0
         }
+        Log.i(PERF_TAG, "setup=${setupNanos / 1_000_000}ms (unload + load + system prompt)")
 
         Log.i("LocalLlmEngine", "model=${settings.model} userLen=${user.length} userTail='${user.takeLast(160)}'")
         // Suppress emission once the model starts repeating, but DON'T cancel the
@@ -87,6 +100,13 @@ object LocalLlmEngine {
                 }
         )
         Log.i("LocalLlmEngine", "raw='${acc.toString().take(240)}'")
+        Log.i(
+            PERF_TAG,
+            "stage=${(System.nanoTime() - tStage0) / 1_000_000}ms " +
+                "setup=${setupNanos / 1_000_000}ms model=${settings.model} " +
+                "inputWords=${text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }} " +
+                "cap=${predictLengthFor(text)} stoppedEarly=$stopped",
+        )
     }
 
     /** Wait until the engine is idle (initialized or a model is ready). */

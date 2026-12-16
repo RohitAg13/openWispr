@@ -260,6 +260,14 @@ static std::vector<common_chat_msg> chat_msgs;
 static llama_pos system_prompt_position;
 static llama_pos current_position;
 
+// Token counts of the most recent prefill of each kind, so the Kotlin layer can turn its
+// wall-clock measurements into tokens/sec. Prefill and decode have very different costs per
+// token, and the system prompt (static per app category) is prefilled separately from the user
+// turn (the transcript), so the two are counted apart: that split is what says whether caching
+// a static prefix is worth more than streaming the transcript in.
+static int last_system_prompt_tokens;
+static int last_user_prompt_tokens;
+
 static void reset_long_term_states(const bool clear_kv_cache = true) {
     chat_msgs.clear();
     system_prompt_position = 0;
@@ -396,6 +404,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
 
     // Update position
     system_prompt_position = current_position = (int) system_tokens.size();
+    last_system_prompt_tokens = (int) system_tokens.size();
     return 0;
 }
 
@@ -437,6 +446,9 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
         LOGw("%s: User prompt too long! Skipped %d tokens!", __func__, skipped_tokens);
     }
 
+    // Counted after the truncation above, so this is what was actually decoded.
+    last_user_prompt_tokens = (int) user_tokens.size();
+
     // Decode user tokens in batches
     if (decode_tokens_in_batches(g_context, g_batch, user_tokens, current_position, true)) {
         LOGe("%s: llama_decode() failed!", __func__);
@@ -447,6 +459,24 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
     current_position += user_prompt_size;
     stop_generation_position = current_position + user_prompt_size + n_predict;
     return 0;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_lastSystemPromptTokenCount(
+        JNIEnv * /*unused*/,
+        jobject /*unused*/
+) {
+    return last_system_prompt_tokens;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_lastUserPromptTokenCount(
+        JNIEnv * /*unused*/,
+        jobject /*unused*/
+) {
+    return last_user_prompt_tokens;
 }
 
 static bool is_valid_utf8(const char *string) {
