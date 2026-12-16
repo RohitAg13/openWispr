@@ -273,6 +273,14 @@ static void reset_long_term_states(const bool clear_kv_cache = true) {
     system_prompt_position = 0;
     current_position = 0;
 
+    // The sampler accumulates repetition penalties over every token it has ever accepted, so it
+    // is long-term state too. It used to be reset only by being destroyed and rebuilt, which
+    // happened to be what unloading the model did; now that a model can stay resident across
+    // conversations, this has to be explicit. Miss it and consecutive rewrites stay coupled
+    // through the penalties alone, with no symptom beyond the second reply drifting.
+    if (g_sampler)
+        common_sampler_reset(g_sampler);
+
     if (clear_kv_cache)
         llama_memory_clear(llama_get_memory(g_context), false);
 }
@@ -458,6 +466,63 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
     // Update position
     current_position += user_prompt_size;
     stop_generation_position = current_position + user_prompt_size + n_predict;
+    return 0;
+}
+
+/**
+ * Rebuild the context and the sampler around the already-loaded weights.
+ *
+ * This is what lets a rewrite be independent of the one before it without re-reading a 396MB GGUF
+ * off flash for weights that cannot change. Everything mutable is thrown away and built again, so
+ * the state a conversation starts from is the state a fresh load would have produced.
+ *
+ * It is deliberately a rebuild and not a reset. Two cheaper versions were measured first: rolling
+ * the KV cache back to the end of the system prompt, and clearing the cache outright while keeping
+ * the context. Both left the output dependent on what had been rewritten before it: one test
+ * transcript came out as "last night, and I think" when it followed a different rewrite but "last
+ * night and I think" when it followed itself, where the reload path gave the latter six times out
+ * of six. Clearing the cache and resetting the sampler did not account for it, so rather than go on
+ * guessing at which part of llama_context carries the dependency, this drops the whole thing.
+ *
+ * None of which makes the output reproducible, and nothing here is trying to. The sampler runs at
+ * temperature with no fixed seed, so a transcript whose next token is a near-tie comes out
+ * differently from one call to the next on any path -- measured on the reload path too, where a
+ * second test transcript gave three different endings in six runs. The goal is only that a rewrite
+ * not depend on the rewrites before it.
+ *
+ * Returns non-zero if there are no weights to rebuild around, or if the rebuild fails, in which
+ * case the caller must fall back to a full load.
+ */
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_rebuildContext(
+        JNIEnv * /*unused*/,
+        jobject /*unused*/
+) {
+    if (!g_model) {
+        LOGw("%s: no model loaded to rebuild around", __func__);
+        return 1;
+    }
+
+    common_sampler_free(g_sampler);
+    g_sampler = nullptr;
+    llama_free(g_context);
+    g_context = nullptr;
+
+    auto *context = init_context(g_model);
+    if (!context) {
+        LOGe("%s: llama_init_from_model() failed!", __func__);
+        return 2;
+    }
+    g_context = context;
+    g_sampler = new_sampler(DEFAULT_SAMPLER_TEMP);
+
+    // The cache is new, so there is nothing to clear -- and clearing would only reach the context
+    // that was just freed.
+    reset_long_term_states(/* clear_kv_cache = */ false);
+    reset_short_term_states();
+
+    LOGi("%s: context and sampler rebuilt, weights kept", __func__);
     return 0;
 }
 

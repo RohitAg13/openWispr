@@ -122,10 +122,13 @@ internal class InferenceEngineImpl private constructor(
 
     @FastNative
     /** Token count of the most recent system-prompt prefill. See [PERF_TAG]. */
+    private external fun rebuildContext(): Int
+
     private external fun lastSystemPromptTokenCount(): Int
 
     /** Token count of the most recent user-prompt prefill. See [PERF_TAG]. */
     private external fun lastUserPromptTokenCount(): Int
+
 
     private external fun unload()
 
@@ -339,6 +342,29 @@ internal class InferenceEngineImpl private constructor(
     /**
      * Unloads the model and frees resources, or reset error states
      */
+    /**
+     * Throw away the context and the sampler and build them again around the resident weights, so
+     * the caller may go on to [setSystemPrompt] as if it had just loaded the model.
+     */
+    override suspend fun resetForNewConversation(): Boolean =
+        withContext(llamaDispatcher) {
+            check(_state.value is InferenceEngine.State.ModelReady) {
+                "Cannot reset in ${_state.value.javaClass.simpleName}!"
+            }
+            val t0 = System.nanoTime()
+            val ok = rebuildContext() == 0
+            if (ok) {
+                Log.i(PERF_TAG, "rebuild=${perfMs(System.nanoTime() - t0)}ms (weights kept)")
+            } else {
+                Log.w(TAG, "Context rebuild failed; caller must reload the model.")
+            }
+            // Only a rebuild that worked leaves the engine able to take a system prompt. After a
+            // failure the context is gone, so the caller has to go through loadModel again.
+            _cancelGeneration = false
+            _readyForSystemPrompt = ok
+            ok
+        }
+
     override fun cleanUp() {
         _cancelGeneration = true
         runBlocking(llamaDispatcher) {

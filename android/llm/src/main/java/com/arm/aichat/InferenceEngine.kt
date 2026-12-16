@@ -36,6 +36,20 @@ interface InferenceEngine {
     suspend fun bench(pp: Int, tg: Int, pl: Int, nr: Int = 1): String
 
     /**
+     * Rebuilds the context and the sampler around the already-loaded weights, so [setSystemPrompt]
+     * may be called again without reading the model back off disk first.
+     *
+     * The weights are immutable, so everything that carries state from one conversation into the
+     * next is thrown away and built again: what the next conversation starts from is what a fresh
+     * [loadModel] would have produced. Cheaper partial resets were measured and rejected -- see
+     * ai_chat.cpp for which, and for what they got wrong.
+     *
+     * Returns false if the rebuild failed, which leaves the engine without a usable context; the
+     * caller must then go through [loadModel] and [setSystemPrompt] again.
+     */
+    suspend fun resetForNewConversation(): Boolean
+
+    /**
      * Unloads the currently loaded model.
      */
     fun cleanUp()
