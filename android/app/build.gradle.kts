@@ -109,6 +109,12 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("com.google.android.material:material:1.12.0")
+
+    // Play's own review and update flows. The only Google dependencies in the app, and both are
+    // inert off Play: see [InstallSource]. Neither reports anything back to us — the review API
+    // deliberately tells the caller nothing about whether a review was shown or submitted.
+    implementation("com.google.android.play:review-ktx:2.0.2")
+    implementation("com.google.android.play:app-update-ktx:2.1.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

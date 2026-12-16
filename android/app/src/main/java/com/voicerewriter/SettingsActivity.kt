@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,11 +40,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
@@ -84,13 +87,34 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Settings, redesigned to the OpenWispr Settings spec: a sectioned, on-device-first
- * surface — setup status, Voice (engine segment + per-model download manager, Parakeet
- * recommended on top), Cleanup & Polish (smart cleanup + AI-polish level + advanced
- * polish model), Bubble, Privacy, Personalization, Reliability, General. Changes persist
- * immediately. All prior capabilities (cloud STT/LLM providers, voice profile, etc.) are
- * preserved under the relevant sections / Advanced.
+ * Settings: a hub of six doors, not one scroll of nine sections.
+ *
+ * It used to be every control the app has on a single page, ordered by the part of the codebase
+ * each belonged to — Voice, Cleanup, Bubble, Banking, Privacy, Personalization, Reliability,
+ * Feedback, General. That ordering is the author's, not the reader's. What almost everyone opens
+ * this screen to do is find out why their words are not landing in the field, and the three
+ * things that answer that — microphone, bubble, auto-insert — were in a card that *hid itself*
+ * once all three were on, which is exactly when a later silent revocation makes it matter.
+ *
+ * So: a status panel that never hides, then six rows that each state their current value, and
+ * the one-time and never settings (endpoints, keys, model ids, decode experiments) behind
+ * Advanced on the page they belong to. Nothing was removed; every prior capability is still
+ * reachable. Changes still persist immediately.
  */
+/**
+ * The pages of Settings. [title] is what the subpage header shows; [SettingsPage.HUB] uses the
+ * branded hero instead, so its title is never drawn.
+ */
+private enum class SettingsPage(val title: String) {
+    HUB("Settings"),
+    VOICE("Voice & language"),
+    CLEANUP("Text cleanup"),
+    BUBBLE("Bubble"),
+    LEARNED("What it has learned"),
+    PRIVACY("Privacy & data"),
+    HELP("Help & feedback"),
+}
+
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -144,6 +168,11 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
     var keepHistory by remember { mutableStateOf(DictationHistory.keepHistory(context)) }
     var audioKeepDays by remember { mutableStateOf(PendingAudio.keepDays(context)) }
 
+    // Non-null once Play says there is a newer build; see [AppUpdate]. Null off Play, on a
+    // failed check, and when we are current — all three mean "show nothing", which is why they
+    // are not distinguished here.
+    var updateVersionCode by remember { mutableStateOf<Int?>(null) }
+
     var advancedOpen by remember { mutableStateOf(false) }
     var cloudLlmOpen by remember { mutableStateOf(false) }
 
@@ -169,6 +198,10 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             overlayLauncher.launch(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
         } else { SetupUtils.startBubble(context); bubbleOn = true }
     }
+
+    // Once per screen, not per resume: Play caches this, and a Settings visit is already a
+    // generous cadence for a question whose answer changes a few times a year.
+    LaunchedEffect(Unit) { AppUpdate.check(context) { updateVersionCode = it } }
 
     LaunchedEffect(Unit) {
         val s = repo.get()
@@ -308,34 +341,32 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         }
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-      Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-        HeroHeader()
+    // ---------------- PAGE ROUTING ----------------
+    //
+    // One Activity, one state holder, seven pages. Separate Activities were the obvious
+    // alternative and the wrong one: every control on every page reads and writes the same
+    // `Settings` snapshot through the same `persist()`, so splitting them would mean each
+    // Activity loading and saving its own copy of the whole object, with two screens able to
+    // overwrite each other's fields on the way back. Swapping which page is composed keeps a
+    // single source of truth and needs no manifest entry.
+    var page by remember { mutableStateOf(SettingsPage.HUB) }
+    BackHandler(enabled = page != SettingsPage.HUB) { page = SettingsPage.HUB }
 
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-        ) {
-            // ---------------- SETUP STATUS ----------------
-            val setupComplete = bubbleOn && a11yEnabled && micGranted
-            SetupStatusCard(setupComplete) {
-                if (!setupComplete) {
-                    StatusRow("Microphone", if (micGranted) "On" else "Needed to hear you", micGranted) {
-                        if (!micGranted) PillButton("Enable") { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-                    }
-                    StatusRow("Floating bubble", if (bubbleOn) "On" else "Tap-to-talk over any app", bubbleOn) {
-                        if (!bubbleOn) PillButton("Enable") { enableBubble() }
-                    }
-                    StatusRow("Auto-insert", if (a11yEnabled) "On" else "Types text into the field you're in", a11yEnabled) {
-                        PillButton(if (a11yEnabled) "Manage" else "Enable") {
-                            // Enabling is a first-time grant → show the required disclosure first.
-                            // "Manage" (already enabled) goes straight to system settings.
-                            if (a11yEnabled) openA11ySettings() else showA11yConsent = true
-                        }
-                    }
-                }
-            }
+    // One scroll position shared by seven pages of different lengths would open a short page
+    // already scrolled past its own content. Reset on every move.
+    val scroll = rememberScrollState()
+    LaunchedEffect(page) { scroll.scrollTo(0) }
 
+    // What each hub row says it is set to; see [SettingsSummaries]. The point of the hub is that
+    // it answers "what is this on?" without being opened, so every one is derived from live
+    // state rather than being a static description of the page behind it.
+    val voiceSummary = voiceSummary(sttLanguage, sttProvider)
+    val cleanupSummary = cleanupSummary(deterministicCleanup, polishLevel)
+    val bubbleSummary = bubbleSummary(bubbleOn, bubbleOnlyOnFields, bubbleScale, bubbleOpacity)
+    val privacySummary = privacySummary(keepHistory, audioKeepDays)
+
+    // Rendered outside the page switch so a dialog opened from one page is not torn down by a
+    // navigation that happens behind it.
             if (pickingLanguage) {
                 LanguageDialog(
                     current = sttLanguage,
@@ -374,176 +405,279 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                     onDismiss = { showA11yConsent = false },
                 )
             }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+      Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
+        if (page == SettingsPage.HUB) HeroHeader() else SubpageHeader(page.title) { page = SettingsPage.HUB }
 
-            // ---------------- VOICE · TRANSCRIPTION ----------------
-            Section("Voice · transcription") {
-                Card {
-                    Padded {
-                        Label("Engine")
-                        Spacer(Modifier.height(12.dp))
-                        Segment(
-                            options = listOf("local" to "On-device", "groq" to "Groq", "openai" to "OpenAI", "custom" to "Custom"),
-                            selected = sttProvider,
-                            onSelect = {
-                                sttProvider = it
-                                if (it != "custom" && it != "local") {
-                                    val d = Defaults.STT_PROVIDERS[it]?.defaultModel.orEmpty()
-                                    if (d.isNotEmpty()) sttModel = d
-                                }
-                                persist()
-                            },
-                        )
-                    }
-                    if (sttProvider == "local") {
-                        Divider()
-                        Padded {
-                            Text("Models download once, then run fully offline.",
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(6.dp))
-                            // Which model suits *this* phone, not which is biggest. The list
-                            // below shows every option regardless — this is the hint that keeps
-                            // someone on a 3GB device from picking the 631MB one and hitting an
-                            // out-of-memory failure they have no way to diagnose.
-                            Text(deviceHint,
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(12.dp))
-                            modelsRev // read so this recomposes after a download finishes
-                            sttModelOptions(recommendedId).forEach { m ->
-                                ModelRow(
-                                    name = m.name, meta = m.meta, recommended = m.recommended,
-                                    state = sttModelState(m.id), progress = dlProgress,
-                                    onGet = { downloadStt(m.id) }, onUse = { sttModel = m.id; persist() },
-                                    onDelete = {
-                                        pendingDelete = DeletableModel(ModelKind.STT, m.id, m.name, m.meta)
-                                    },
-                                )
-                                Spacer(Modifier.height(10.dp))
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            when (page) {
+                SettingsPage.HUB -> {
+                // ---------------- BANKING APPS ----------------
+                //
+                // Banking and payment apps refuse to run while an accessibility service is enabled.
+                // Measured: ICICI iMobile names OpenWispr and closes itself on a countdown; Google Pay
+                // blocks the payment after the PIN. They read the system's list of *enabled* services
+                // and do not care whether ours is doing anything, so there is no setting inside the
+                // service that satisfies them — only actually leaving that list, which is what
+                // disableSelf() does. The bubble goes too, because Google Pay never says which of the
+                // two it objected to.
+                //
+                // The switch is asymmetric on purpose: off is one tap, on is a trip to Settings,
+                // because no app can enable its own accessibility service. Saying so in the subtitle
+                // beats a switch that silently springs back.
+                    DictationStatusCard(
+                        micGranted = micGranted,
+                        bubbleOn = bubbleOn,
+                        a11yEnabled = a11yEnabled,
+                        onMic = if (micGranted) null else ({ micLauncher.launch(Manifest.permission.RECORD_AUDIO) }),
+                        onBubble = if (bubbleOn) null else ({ enableBubble() }),
+                        // The one chip that stays actionable when it is on: "manage" is a real
+                        // destination, and this is the grant that gets revoked behind the user's
+                        // back, so a way into the system screen is worth keeping at hand.
+                        onA11y = { if (a11yEnabled) openA11ySettings() else showA11yConsent = true },
+                        bankingLabel = if (a11yEnabled) "Turn off for banking & payments"
+                        else "Off for banking · turn dictation back on",
+                        onBanking = {
+                            if (a11yEnabled) {
+                                OpenWisprAccessibilityService.disableFromUser()
+                                SetupUtils.suspendBubbleForBanking(context)
+                                bubbleOn = false
+                                a11yEnabled = false
+                                Toast.makeText(context, R.string.tile_dictation_turned_off, Toast.LENGTH_LONG).show()
+                            } else {
+                                openA11ySettings()
                             }
-                        }
-                    } else {
-                        Divider()
-                        Padded {
-                            Label(if (sttProvider == "custom") "API key (optional)" else "API key")
-                            Spacer(Modifier.height(8.dp))
-                            KeyField(sttKey, Defaults.STT_PROVIDERS[sttProvider]?.let { keyPlaceholder(sttProvider) } ?: "key") { sttKey = it; persist() }
-                            if (sttProvider == "custom") {
-                                Spacer(Modifier.height(10.dp))
-                                KeyField(sttEndpoint, "Transcription endpoint URL") { sttEndpoint = it; persist() }
-                                Spacer(Modifier.height(10.dp))
-                                KeyField(sttModel, "Model id") { sttModel = it; persist() }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            InfoNote(buildString {
-                                append("Audio is sent to ")
-                                append(if (sttProvider == "groq") "Groq" else if (sttProvider == "openai") "OpenAI" else "your provider")
-                                append(" for transcription.")
-                            }) { sttProvider = "local"; persist() }
-                        }
-                    }
-                    Divider()
-                    LanguageRow(
-                        current = sttLanguage,
-                        // Name the engine the language actually implies. Three outcomes now,
-                        // not two: English stays on the English bundle, 24 more languages get
-                        // the multilingual one, and the rest still fall back to Whisper.
-                        engineNote = when {
-                            DictationLanguage.isEnglish(sttLanguage) -> null
-                            !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)) -> null
-                            ParakeetModelManager.MULTILINGUAL.supports(sttLanguage) ->
-                                "Uses Parakeet multilingual"
-                            else ->
-                                "Uses Whisper — Parakeet has no ${DictationLanguage.label(sttLanguage)}"
                         },
-                    ) { pickingLanguage = true }
-                    Divider()
-                    ToggleRow("Auto-stop on pause", "End recording when you stop talking", vadAutoStop) { vadAutoStop = it; persist() }
-                    Divider()
-                    ToggleRow(
-                        "Review before inserting",
-                        "Show the text and wait, instead of typing it straight into the field",
-                        reviewBeforeInsert,
-                    ) { reviewBeforeInsert = it; persist() }
-                    // supportsHotwords, not isParakeet: the shipped BPE vocab is v2's, so the
-                    // multilingual bundle cannot use this path at all (see [ParakeetBundle]).
-                    if (sttProvider == "local" &&
-                        OnDeviceStt.parakeetBundle(sttModel, sttLanguage)?.supportsHotwords == true
-                    ) {
+                    )
+
+                    // Only drawn when there is actually something to install, so it costs
+                    // nothing on the overwhelming majority of visits. Placed above the rows
+                    // rather than beside the version footer because it is an action, and the
+                    // footer is a fact.
+                    updateVersionCode?.let {
+                        Card {
+                            NavRow(
+                                "Update available",
+                                "A newer version is on Play. Tap to install it.",
+                            ) { (context as? Activity)?.let { a -> AppUpdate.start(a) } }
+                        }
+                    }
+
+                    Card {
+                        NavRow("Voice & language", voiceSummary) { page = SettingsPage.VOICE }
                         Divider()
-                        ToggleRow(
-                            "Vocab-biased decoding (experimental)",
-                            "Tries harder to hit your personal dictionary during transcription, not just after. " +
-                                "Uses a decode mode with a known upstream bug that occasionally returns blank or " +
-                                "wrong text. Leave off unless you're testing it.",
-                            parakeetHotwordsExperimental,
-                        ) { parakeetHotwordsExperimental = it; persist() }
+                        NavRow("Text cleanup", cleanupSummary) { page = SettingsPage.CLEANUP }
+                        Divider()
+                        NavRow("Bubble", bubbleSummary) { page = SettingsPage.BUBBLE }
+                    }
+
+                    Card {
+                        NavRow("What it has learned", "Dictionary, edits, style, tone by app") { page = SettingsPage.LEARNED }
+                        Divider()
+                        NavRow("Privacy & data", privacySummary) { page = SettingsPage.PRIVACY }
+                        Divider()
+                        NavRow("Help & feedback", "Setup, troubleshooting, write to us") { page = SettingsPage.HELP }
+                    }
+
+                    // remember: this is a binder call into PackageManager, and the version
+                    // can't change while the screen is up.
+                    val version = remember { appVersion(context) }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Version $version · open source",
+                            style = MonoEyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
-            }
 
-            // ---------------- CLEANUP & POLISH ----------------
-            Section("Cleanup & polish") {
-                Card {
-                    ToggleRow("Smart cleanup", "Fillers, punctuation, numbers, backtracking · on-device, instant", deterministicCleanup) { deterministicCleanup = it; persist() }
-                    if (deterministicCleanup) {
-                        ToggleRow(
-                            "Capitalize sentences",
-                            "Off keeps the recognizer's own casing — mostly lowercase, with names and places capitalized",
-                            autoCapitalize,
-                        ) { autoCapitalize = it; persist() }
+                SettingsPage.VOICE -> {
+                    // Language first, engine second. It used to be the fourth thing on this
+                    // screen, below the provider segment and the model download list — yet the
+                    // engine is picked once and forgotten, while the language is the setting
+                    // people come back for and the one most often reported as missing
+                    // (#114 Hindi, #73 German, #91 Parakeet).
+                    Section("") {
+                        Card {
+                            LanguageRow(
+                                current = sttLanguage,
+                                // Name the engine the language actually implies. Three outcomes
+                                // now, not two: English stays on the English bundle, 24 more
+                                // languages get the multilingual one, and the rest still fall
+                                // back to Whisper.
+                                engineNote = when {
+                                    DictationLanguage.isEnglish(sttLanguage) -> null
+                                    !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)) -> null
+                                    ParakeetModelManager.MULTILINGUAL.supports(sttLanguage) ->
+                                        "Uses Parakeet multilingual"
+                                    else ->
+                                        "Uses Whisper — Parakeet has no ${DictationLanguage.label(sttLanguage)}"
+                                },
+                            ) { pickingLanguage = true }
+                        }
                     }
-                    Divider()
-                    Padded {
-                        Text("AI polish", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                        Text("An optional model refines the cleaned text.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(12.dp))
-                        Segment(
-                            options = PolishLevel.entries.map { it.name.lowercase() to it.label },
-                            selected = polishLevel.name.lowercase(),
-                            onSelect = { sel -> PolishLevel.entries.firstOrNull { it.name.lowercase() == sel }?.let { polishLevel = it; persist() } },
-                        )
-                        Spacer(Modifier.height(11.dp))
-                        Text(polishLevel.blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(8.dp))
-                        Text("Polish always keeps your words and meaning. It falls back to the clean text if it strays.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
 
-                        if (polishLevel != PolishLevel.OFF) {
-                            Spacer(Modifier.height(14.dp))
-                            DisclosureHeader("Advanced polish model", advancedOpen) { advancedOpen = !advancedOpen }
-                            AnimatedVisibility(visible = advancedOpen) {
-                                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Label("Polish model")
-                                    modelsRev
-                                    LlmModelManager.MODELS.forEach { m ->
+                    Section("Engine") {
+                        Card {
+                            Padded {
+                                // No Label here: the section eyebrow above the card already
+                                // says ENGINE, and saying it twice in 40dp reads as a mistake.
+                                Segment(
+                                    options = listOf("local" to "On-device", "groq" to "Groq", "openai" to "OpenAI", "custom" to "Custom"),
+                                    selected = sttProvider,
+                                    onSelect = {
+                                        sttProvider = it
+                                        if (it != "custom" && it != "local") {
+                                            val d = Defaults.STT_PROVIDERS[it]?.defaultModel.orEmpty()
+                                            if (d.isNotEmpty()) sttModel = d
+                                        }
+                                        persist()
+                                    },
+                                )
+                            }
+                            if (sttProvider == "local") {
+                                Divider()
+                                Padded {
+                                    Text("Models download once, then run fully offline.",
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(6.dp))
+                                    // Which model suits *this* phone, not which is biggest. The list
+                                    // below shows every option regardless — this is the hint that keeps
+                                    // someone on a 3GB device from picking the 631MB one and hitting an
+                                    // out-of-memory failure they have no way to diagnose.
+                                    Text(deviceHint,
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(12.dp))
+                                    modelsRev // read so this recomposes after a download finishes
+                                    sttModelOptions(recommendedId).forEach { m ->
                                         ModelRow(
-                                            name = m.label, meta = m.sizeLabel, recommended = m.recommended,
-                                            state = llmModelState(m.id), progress = dlProgress,
-                                            onGet = { downloadLlm(m.id) }, onUse = { provider = "local"; model = m.id; persist() },
+                                            name = m.name, meta = m.meta, recommended = m.recommended,
+                                            state = sttModelState(m.id), progress = dlProgress,
+                                            onGet = { downloadStt(m.id) }, onUse = { sttModel = m.id; persist() },
                                             onDelete = {
-                                                pendingDelete = DeletableModel(ModelKind.LLM, m.id, m.label, m.sizeLabel)
+                                                pendingDelete = DeletableModel(ModelKind.STT, m.id, m.name, m.meta)
                                             },
                                         )
+                                        Spacer(Modifier.height(10.dp))
                                     }
-                                    Column {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Creativity", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                                            Text("%.1f".format(temperature), style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Slider(value = temperature, onValueChange = { temperature = it }, onValueChangeFinished = { persist() }, valueRange = 0f..1f)
+                                }
+                            } else {
+                                Divider()
+                                Padded {
+                                    Label(if (sttProvider == "custom") "API key (optional)" else "API key")
+                                    Spacer(Modifier.height(8.dp))
+                                    KeyField(sttKey, Defaults.STT_PROVIDERS[sttProvider]?.let { keyPlaceholder(sttProvider) } ?: "key") { sttKey = it; persist() }
+                                    if (sttProvider == "custom") {
+                                        Spacer(Modifier.height(10.dp))
+                                        KeyField(sttEndpoint, "Transcription endpoint URL") { sttEndpoint = it; persist() }
+                                        Spacer(Modifier.height(10.dp))
+                                        KeyField(sttModel, "Model id") { sttModel = it; persist() }
                                     }
-                                    ToggleRowBare("Anti-AI phrasing", antiAI) { antiAI = it; persist() }
-                                    DisclosureHeader("Use a cloud model instead", cloudLlmOpen) { cloudLlmOpen = !cloudLlmOpen }
-                                    AnimatedVisibility(visible = cloudLlmOpen) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Segment(
-                                                options = Defaults.PROVIDERS.values.filter { it.id != "local" }.map { it.id to it.label },
-                                                selected = if (provider == "local") "" else provider,
-                                                onSelect = { p -> provider = p; Defaults.PROVIDERS[p]?.defaultModel?.takeIf { it.isNotEmpty() }?.let { model = it }; persist() },
-                                            )
-                                            if (provider != "local") {
-                                                if (provider == "custom") KeyField(customEndpoint, "Endpoint URL") { customEndpoint = it; persist() }
-                                                KeyField(model, "Model id") { model = it; persist() }
-                                                KeyField(apiKey, "API key") { apiKey = it; persist() }
+                                    Spacer(Modifier.height(10.dp))
+                                    InfoNote(buildString {
+                                        append("Audio is sent to ")
+                                        append(if (sttProvider == "groq") "Groq" else if (sttProvider == "openai") "OpenAI" else "your provider")
+                                        append(" for transcription.")
+                                    }) { sttProvider = "local"; persist() }
+                                }
+                            }
+                            Divider()
+                            ToggleRow("Auto-stop on pause", "End recording when you stop talking", vadAutoStop) { vadAutoStop = it; persist() }
+                            Divider()
+                            ToggleRow(
+                                "Review before inserting",
+                                "Show the text and wait, instead of typing it straight into the field",
+                                reviewBeforeInsert,
+                            ) { reviewBeforeInsert = it; persist() }
+                            // supportsHotwords, not isParakeet: the shipped BPE vocab is v2's, so the
+                            // multilingual bundle cannot use this path at all (see [ParakeetBundle]).
+                            if (sttProvider == "local" &&
+                                OnDeviceStt.parakeetBundle(sttModel, sttLanguage)?.supportsHotwords == true
+                            ) {
+                                Divider()
+                                ToggleRow(
+                                    "Vocab-biased decoding (experimental)",
+                                    "Tries harder to hit your personal dictionary during transcription, not just after. " +
+                                        "Uses a decode mode with a known upstream bug that occasionally returns blank or " +
+                                        "wrong text. Leave off unless you're testing it.",
+                                    parakeetHotwordsExperimental,
+                                ) { parakeetHotwordsExperimental = it; persist() }
+                            }
+                        }
+                    }
+
+                }
+                SettingsPage.CLEANUP -> {
+                    // ---------------- CLEANUP & POLISH ----------------
+                    Section("") {
+                        Card {
+                            ToggleRow("Smart cleanup", "Fillers, punctuation, numbers, backtracking · on-device, instant", deterministicCleanup) { deterministicCleanup = it; persist() }
+                            if (deterministicCleanup) {
+                                ToggleRow(
+                                    "Capitalize sentences",
+                                    "Off keeps the recognizer's own casing — mostly lowercase, with names and places capitalized",
+                                    autoCapitalize,
+                                ) { autoCapitalize = it; persist() }
+                            }
+                            Divider()
+                            Padded {
+                                Text("AI polish", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                Text("An optional model refines the cleaned text.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(12.dp))
+                                Segment(
+                                    options = PolishLevel.entries.map { it.name.lowercase() to it.label },
+                                    selected = polishLevel.name.lowercase(),
+                                    onSelect = { sel -> PolishLevel.entries.firstOrNull { it.name.lowercase() == sel }?.let { polishLevel = it; persist() } },
+                                )
+                                Spacer(Modifier.height(11.dp))
+                                Text(polishLevel.blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(8.dp))
+                                Text("Polish always keeps your words and meaning. It falls back to the clean text if it strays.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+
+                                if (polishLevel != PolishLevel.OFF) {
+                                    Spacer(Modifier.height(14.dp))
+                                    DisclosureHeader("Advanced polish model", advancedOpen) { advancedOpen = !advancedOpen }
+                                    AnimatedVisibility(visible = advancedOpen) {
+                                        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Label("Polish model")
+                                            modelsRev
+                                            LlmModelManager.MODELS.forEach { m ->
+                                                ModelRow(
+                                                    name = m.label, meta = m.sizeLabel, recommended = m.recommended,
+                                                    state = llmModelState(m.id), progress = dlProgress,
+                                                    onGet = { downloadLlm(m.id) }, onUse = { provider = "local"; model = m.id; persist() },
+                                                    onDelete = {
+                                                        pendingDelete = DeletableModel(ModelKind.LLM, m.id, m.label, m.sizeLabel)
+                                                    },
+                                                )
+                                            }
+                                            Column {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text("Creativity", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                                    Text("%.1f".format(temperature), style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Slider(value = temperature, onValueChange = { temperature = it }, onValueChangeFinished = { persist() }, valueRange = 0f..1f)
+                                            }
+                                            ToggleRowBare("Anti-AI phrasing", antiAI) { antiAI = it; persist() }
+                                            DisclosureHeader("Use a cloud model instead", cloudLlmOpen) { cloudLlmOpen = !cloudLlmOpen }
+                                            AnimatedVisibility(visible = cloudLlmOpen) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    Segment(
+                                                        options = Defaults.PROVIDERS.values.filter { it.id != "local" }.map { it.id to it.label },
+                                                        selected = if (provider == "local") "" else provider,
+                                                        onSelect = { p -> provider = p; Defaults.PROVIDERS[p]?.defaultModel?.takeIf { it.isNotEmpty() }?.let { model = it }; persist() },
+                                                    )
+                                                    if (provider != "local") {
+                                                        if (provider == "custom") KeyField(customEndpoint, "Endpoint URL") { customEndpoint = it; persist() }
+                                                        KeyField(model, "Model id") { model = it; persist() }
+                                                        KeyField(apiKey, "API key") { apiKey = it; persist() }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -551,190 +685,156 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                             }
                         }
                     }
-                }
-            }
 
-            // ---------------- BUBBLE ----------------
-            Section("Bubble") {
-                Card {
-                    ToggleRow("Show bubble", "The floating tap-to-talk button", bubbleOn) { want ->
-                        if (want) enableBubble() else { SetupUtils.stopBubble(context); bubbleOn = false }
-                    }
-                    Divider()
-                    // Field gating is driven by the accessibility service (BubbleService.gateActive
-                    // needs it to know what's focused). With the grant revoked the toggle keeps
-                    // reading "on" while the bubble is in fact always visible, which looks like the
-                    // setting broke. Say so instead.
-                    ToggleRow(
-                        "Only on text fields",
-                        if (bubbleOnlyOnFields && !a11yEnabled) "Needs auto-insert. The bubble stays visible until you turn it back on."
-                        else "Appear only when you can type",
-                        bubbleOnlyOnFields,
-                    ) { bubbleOnlyOnFields = it; persist() }
-                    Divider()
-                    // Both sliders write on release, not on every frame, but push the value to the
-                    // running service as the finger moves: the bubble lives over *other* apps, so
-                    // the only honest preview is the real one, behind this screen.
-                    SliderRow(
-                        title = "Size",
-                        subtitle = "How big the bubble is",
-                        value = bubbleScale,
-                        range = BubblePrefs.MIN_SCALE..BubblePrefs.MAX_SCALE,
-                        // Six 0.125 steps rather than a free slide. A bubble size is a thing you
-                        // set once and occasionally want to put back, and a continuous multiplier
-                        // cannot be returned to 1.00x by hand - it lands on 1.03x and stays there.
-                        steps = 5,
-                        readout = "%.2fx".format(bubbleScale),
-                        onChange = { bubbleScale = it; BubbleService.instance?.applyAppearance(it, bubbleOpacity) },
-                        onDone = { BubblePrefs.setScale(context, bubbleScale) },
-                    )
-                    SliderRow(
-                        title = "Opacity",
-                        subtitle = "How solid it looks at rest · stays fully visible while recording",
-                        value = bubbleOpacity,
-                        range = BubblePrefs.MIN_OPACITY..1f,
-                        steps = 12, // 5% apart, so the readout never shows a number you can't hit again
-                        readout = "${(bubbleOpacity * 100).roundToInt()}%",
-                        onChange = { bubbleOpacity = it; BubbleService.instance?.applyAppearance(bubbleScale, it) },
-                        onDone = { BubblePrefs.setOpacity(context, bubbleOpacity) },
-                    )
                 }
-            }
-
-            // ---------------- BANKING APPS ----------------
-            //
-            // Banking and payment apps refuse to run while an accessibility service is enabled.
-            // Measured: ICICI iMobile names OpenWispr and closes itself on a countdown; Google Pay
-            // blocks the payment after the PIN. They read the system's list of *enabled* services
-            // and do not care whether ours is doing anything, so there is no setting inside the
-            // service that satisfies them — only actually leaving that list, which is what
-            // disableSelf() does. The bubble goes too, because Google Pay never says which of the
-            // two it objected to.
-            //
-            // The switch is asymmetric on purpose: off is one tap, on is a trip to Settings,
-            // because no app can enable its own accessibility service. Saying so in the subtitle
-            // beats a switch that silently springs back.
-            Section("Banking & payment apps") {
-                Card {
-                    ToggleRow(
-                        "Dictation",
-                        if (a11yEnabled) "On · banking apps may block payments. Turn off before paying."
-                        else "Off · banking apps should work. Tap to turn back on in Settings.",
-                        a11yEnabled,
-                    ) { want ->
-                        if (want) {
-                            openA11ySettings()
-                        } else {
-                            OpenWisprAccessibilityService.disableFromUser()
-                            SetupUtils.suspendBubbleForBanking(context)
-                            bubbleOn = false
-                            a11yEnabled = false
-                            Toast.makeText(context, R.string.tile_dictation_turned_off, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
-
-            // ---------------- PRIVACY ----------------
-            Section("Privacy") {
-                Card {
-                    ToggleRow("Keep history", "Stored on this device · powers personalization", keepHistory) {
-                        keepHistory = it
-                        DictationHistory.setKeepHistory(context, it)
-                        // "Nothing is saved to disk" has to include the audio, so turning
-                        // history off takes the retained recordings with it.
-                        if (!it) launch { PendingAudio.purgeAll(context) }
-                    }
-                    if (keepHistory) {
-                        Divider()
-                        Padded {
-                            Label("Keep audio")
-                            Text(
-                                "Recordings stay on this device so a dictation that fails can be run " +
-                                    "again. Never uploaded.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SettingsPage.BUBBLE -> {
+                    // ---------------- BUBBLE ----------------
+                    Section("") {
+                        Card {
+                            ToggleRow("Show bubble", "The floating tap-to-talk button", bubbleOn) { want ->
+                                if (want) enableBubble() else { SetupUtils.stopBubble(context); bubbleOn = false }
+                            }
+                            Divider()
+                            // Field gating is driven by the accessibility service (BubbleService.gateActive
+                            // needs it to know what's focused). With the grant revoked the toggle keeps
+                            // reading "on" while the bubble is in fact always visible, which looks like the
+                            // setting broke. Say so instead.
+                            ToggleRow(
+                                "Only on text fields",
+                                if (bubbleOnlyOnFields && !a11yEnabled) "Needs auto-insert. The bubble stays visible until you turn it back on."
+                                else "Appear only when you can type",
+                                bubbleOnlyOnFields,
+                            ) { bubbleOnlyOnFields = it; persist() }
+                            Divider()
+                            // Both sliders write on release, not on every frame, but push the value to the
+                            // running service as the finger moves: the bubble lives over *other* apps, so
+                            // the only honest preview is the real one, behind this screen.
+                            SliderRow(
+                                title = "Size",
+                                subtitle = "How big the bubble is",
+                                value = bubbleScale,
+                                range = BubblePrefs.MIN_SCALE..BubblePrefs.MAX_SCALE,
+                                // Six 0.125 steps rather than a free slide. A bubble size is a thing you
+                                // set once and occasionally want to put back, and a continuous multiplier
+                                // cannot be returned to 1.00x by hand - it lands on 1.03x and stays there.
+                                steps = 5,
+                                readout = "%.2fx".format(bubbleScale),
+                                onChange = { bubbleScale = it; BubbleService.instance?.applyAppearance(it, bubbleOpacity) },
+                                onDone = { BubblePrefs.setScale(context, bubbleScale) },
                             )
-                            Spacer(Modifier.height(11.dp))
-                            Segment(
-                                options = listOf("7" to "7 days", "30" to "30 days", "90" to "90 days", "0" to "Forever"),
-                                selected = audioKeepDays.toString(),
-                                onSelect = { d ->
-                                    audioKeepDays = d.toInt()
-                                    launch { PendingAudio.setKeepDays(context, audioKeepDays) }
-                                },
+                            SliderRow(
+                                title = "Opacity",
+                                subtitle = "How solid it looks at rest · stays fully visible while recording",
+                                value = bubbleOpacity,
+                                range = BubblePrefs.MIN_OPACITY..1f,
+                                steps = 12, // 5% apart, so the readout never shows a number you can't hit again
+                                readout = "${(bubbleOpacity * 100).roundToInt()}%",
+                                onChange = { bubbleOpacity = it; BubbleService.instance?.applyAppearance(bubbleScale, it) },
+                                onDone = { BubblePrefs.setOpacity(context, bubbleOpacity) },
                             )
                         }
                     }
-                    Divider()
-                    NavRow("Clear all data", danger = true, icon = Icons.Default.Delete) {
-                        launch {
-                            DictationHistory.all(context).forEach { DictationHistory.delete(context, it.id) }
-                            PendingAudio.purgeAll(context)
+
+                }
+                SettingsPage.LEARNED -> {
+                    // ---------------- PERSONALIZATION ----------------
+                    Section("") {
+                        Card {
+                            NavRow("Personal dictionary", "Names & terms you taught it") { context.startActivity(Intent(context, VocabActivity::class.java)) }
+                            Divider()
+                            NavRow("Learned from edits", "Corrections it remembered") { context.startActivity(Intent(context, LearnedVocabActivity::class.java)) }
+                            Divider()
+                            NavRow("Style memory", "On-device examples · never uploaded") { context.startActivity(Intent(context, StyleMemoryActivity::class.java)) }
+                            Divider()
+                            NavRow("Tone by app", "Email, chat, code, notes") { context.startActivity(Intent(context, AppToneActivity::class.java)) }
+                            Divider()
+                            NavRow("Import from contacts", "Matched on-device · never uploaded") { context.startActivity(Intent(context, ContactsImportActivity::class.java)) }
                         }
-                        Toast.makeText(context, "On-device history cleared", Toast.LENGTH_SHORT).show()
                     }
-                }
-            }
 
-            // ---------------- PERSONALIZATION ----------------
-            Section("Personalization") {
-                Card {
-                    NavRow("Personal dictionary", "Names & terms you taught it") { context.startActivity(Intent(context, VocabActivity::class.java)) }
-                    Divider()
-                    NavRow("Learned from edits", "Corrections it remembered") { context.startActivity(Intent(context, LearnedVocabActivity::class.java)) }
-                    Divider()
-                    NavRow("Style memory", "On-device examples · never uploaded") { context.startActivity(Intent(context, StyleMemoryActivity::class.java)) }
-                    Divider()
-                    NavRow("Tone by app", "Email, chat, code, notes") { context.startActivity(Intent(context, AppToneActivity::class.java)) }
-                    Divider()
-                    NavRow("Import from contacts", "Matched on-device · never uploaded") { context.startActivity(Intent(context, ContactsImportActivity::class.java)) }
                 }
-            }
-
-            // ---------------- RELIABILITY ----------------
-            Section("Reliability") {
-                Card {
-                    NavRow("Auto-start helper", "For Samsung, Xiaomi, OnePlus, Oppo") {
-                        val intent = SetupUtils.oemAutoStartIntents().firstOrNull { it.resolveActivity(context.packageManager) != null }
-                            ?: SetupUtils.appInfoIntent(context)
-                        runCatching { context.startActivity(intent) }
+                SettingsPage.PRIVACY -> {
+                    // ---------------- PRIVACY ----------------
+                    Section("") {
+                        Card {
+                            ToggleRow("Keep history", "Stored on this device · powers personalization", keepHistory) {
+                                keepHistory = it
+                                DictationHistory.setKeepHistory(context, it)
+                                // "Nothing is saved to disk" has to include the audio, so turning
+                                // history off takes the retained recordings with it.
+                                if (!it) launch { PendingAudio.purgeAll(context) }
+                            }
+                            if (keepHistory) {
+                                Divider()
+                                Padded {
+                                    Label("Keep audio")
+                                    Text(
+                                        "Recordings stay on this device so a dictation that fails can be run " +
+                                            "again. Never uploaded.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(11.dp))
+                                    Segment(
+                                        options = listOf("7" to "7 days", "30" to "30 days", "90" to "90 days", "0" to "Forever"),
+                                        selected = audioKeepDays.toString(),
+                                        onSelect = { d ->
+                                            audioKeepDays = d.toInt()
+                                            launch { PendingAudio.setKeepDays(context, audioKeepDays) }
+                                        },
+                                    )
+                                }
+                            }
+                            Divider()
+                            NavRow("Clear all data", danger = true, icon = Icons.Default.Delete) {
+                                launch {
+                                    DictationHistory.all(context).forEach { DictationHistory.delete(context, it.id) }
+                                    PendingAudio.purgeAll(context)
+                                }
+                                Toast.makeText(context, "On-device history cleared", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
+
                 }
-            }
+                SettingsPage.HELP -> {
+                    // Both rows are what to try when dictation has stopped working, which is why
+                    // Replay onboarding sits here and not in a General section of its own: the
+                    // walkthrough re-requests every permission, and an OEM battery manager revoking
+                    // the service is the most common reason it needs re-requesting (#75, #90, #111).
+                    Section("If it stops working") {
+                        Card {
+                            NavRow("Auto-start helper", "Stop Samsung, Xiaomi, OnePlus or Oppo killing it") {
+                                val intent = SetupUtils.oemAutoStartIntents().firstOrNull { it.resolveActivity(context.packageManager) != null }
+                                    ?: SetupUtils.appInfoIntent(context)
+                                runCatching { context.startActivity(intent) }
+                            }
+                            Divider()
+                            NavRow("Replay onboarding", "Walk through setup again") { context.startActivity(OnboardingActivity.intent(context)) }
+                        }
+                    }
 
-            // ---------------- GENERAL ----------------
-            // ---------------- FEEDBACK ----------------
-            // There was no way to reach us from inside the app at all, so the only channel was a
-            // Play review, which we can reply to but not ask questions in. Both rows prefill the
-            // version/device details and then hand off to the user's own mail app or browser;
-            // nothing is transmitted by us.
-            Section("Feedback") {
-                Card {
-                    NavRow("Send feedback", "Email us. Ideas, bugs, anything.") {
-                        launchOrNotify(context, Feedback.emailIntent(context), "No email app found. Write to ${Feedback.EMAIL}")
-                    }
-                    Divider()
-                    NavRow("Report a problem", "Open an issue on GitHub") {
-                        launchOrNotify(context, Feedback.issueIntent(context), "Couldn't open a browser.")
-                    }
-                    Divider()
-                    NavRow("Rate OpenWispr", "Leave a review on Google Play") {
-                        launchOrNotify(context, Feedback.playListingIntent(context), "Couldn't open Google Play.")
-                    }
-                }
-            }
-
-            Section("General") {
-                Card {
-                    NavRow("Replay onboarding", "Walk through setup again") { context.startActivity(OnboardingActivity.intent(context)) }
-                    Divider()
-                    // remember: this is a binder call into PackageManager, and the version can't
-                    // change while the screen is up.
-                    val version = remember { appVersion(context) }
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Version", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                        Text("$version · open source", style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // There was no way to reach us from inside the app at all, so the only channel
+                    // was a Play review, which we can reply to but not ask questions in. Every row
+                    // prefills the version/device details and then hands off to the user's own mail
+                    // app or browser; nothing is transmitted by us.
+                    Section("Get in touch") {
+                        Card {
+                            NavRow("Send feedback", "Email us. Ideas, bugs, anything.") {
+                                launchOrNotify(context, Feedback.emailIntent(context), "No email app found. Write to ${Feedback.EMAIL}")
+                            }
+                            Divider()
+                            NavRow("Report a problem", "Open an issue on GitHub") {
+                                launchOrNotify(context, Feedback.issueIntent(context), "Couldn't open a browser.")
+                            }
+                            Divider()
+                            NavRow("Rate OpenWispr", "Leave a review on Google Play") {
+                                // Someone who came looking has been handed the listing; the
+                                // automatic ask must not then also arrive. See [RatePrompt].
+                                RatePrompt.markTappedRateRow(context)
+                                launchOrNotify(context, Feedback.playListingIntent(context), "Couldn't open Google Play.")
+                            }
+                        }
                     }
                 }
             }
@@ -754,7 +854,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         .putExtra(RewriteActivity.EXTRA_AUTO_RECORD, true),
                 )
             },
-            onSettings = {},
+            onSettings = { page = SettingsPage.HUB },
         )
     }
 }
@@ -923,7 +1023,11 @@ private fun HeroHeader() {
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text(title.uppercase(), style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+        // A blank title draws no eyebrow: on a subpage whose header already says "Bubble", a
+        // BUBBLE label directly under it is noise, but the spacing the Section provides is not.
+        if (title.isNotBlank()) {
+            Text(title.uppercase(), style = MonoEyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+        }
         content()
     }
 }
@@ -952,37 +1056,154 @@ private fun Label(text: String) {
     Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
 }
 
+/**
+ * The subpage header: the hero, with a way back.
+ *
+ * Deliberately the same gradient rather than a plain app bar — a subpage of Settings is still
+ * Settings, and swapping to a flat bar on navigation reads as having left the app.
+ */
 @Composable
-private fun SetupStatusCard(complete: Boolean, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (complete) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+private fun SubpageHeader(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(SunsetBrush).statusBarsPadding()
+            .padding(start = 6.dp, top = 12.dp, end = 24.dp, bottom = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFE7F3EA)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Check, null, tint = Color(0xFF3E8E5A), modifier = Modifier.size(20.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(if (complete) "You're all set" else "Finish setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(if (complete) "Microphone · Bubble · Auto-insert all active" else "A couple of quick permissions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back to settings",
+                tint = MarkCream,
+                modifier = Modifier.size(24.dp),
+            )
         }
-        content()
+        Spacer(Modifier.width(6.dp))
+        Text(
+            title,
+            color = MarkCream,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
+/**
+ * Whether dictation can actually work, permanently on the hub.
+ *
+ * This replaces a card that rendered only `if (!setupComplete)`. Hiding it was defensible for a
+ * setup checklist and wrong for a health panel: these three grants do not stay granted.
+ * Sideloading an update silently revokes accessibility (#75), and OEM battery managers and Play
+ * Protect's restricted settings revoke it weeks later (#90, #96, #111) — so the page went quiet
+ * about the three things dictation needs at precisely the moment they were all working, and
+ * "it worked yesterday, Settings says nothing" became the most common shape of bug report.
+ *
+ * Each chip is the switch for the thing it names, so a greyed one is not just a diagnosis.
+ */
 @Composable
-private fun StatusRow(title: String, subtitle: String, on: Boolean, trailing: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun DictationStatusCard(
+    micGranted: Boolean,
+    bubbleOn: Boolean,
+    a11yEnabled: Boolean,
+    onMic: (() -> Unit)?,
+    onBubble: (() -> Unit)?,
+    onA11y: (() -> Unit)?,
+    bankingLabel: String,
+    onBanking: () -> Unit,
+) {
+    val complete = micGranted && bubbleOn && a11yEnabled
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(
+                if (complete) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.primaryContainer,
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .background(if (complete) Color(0xFFE7F3EA) else Color(0xFFF7E1DC)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (complete) Icons.Default.Check else Icons.Default.Warning,
+                    null,
+                    tint = if (complete) Color(0xFF3E8E5A) else Color(0xFFB4502E),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (complete) "Dictation is working" else "Dictation needs a hand",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    if (complete) "Microphone · Bubble · Auto-insert all on"
+                    else "Tap whatever is greyed out below",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        trailing()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            StatusChip("Mic", micGranted, Modifier.weight(1f), onMic)
+            StatusChip("Bubble", bubbleOn, Modifier.weight(1f), onBubble)
+            StatusChip("Auto-insert", a11yEnabled, Modifier.weight(1f), onA11y)
+        }
+        WideButton(bankingLabel, onBanking)
+    }
+}
+
+/**
+ * One of the three dictation prerequisites, as a chip that is also its own switch.
+ *
+ * Off is drawn with an outline and warm ink rather than by colour alone: a red/green pair is the
+ * one distinction a red-green colourblind reader cannot make, and this card's whole job is to be
+ * readable at a glance.
+ */
+@Composable
+private fun StatusChip(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)?) {
+    val fg = if (on) Color(0xFF2E6F4E) else Color(0xFFB4502E)
+    Box(
+        modifier
+            .height(44.dp) // a tappable control, so it gets a real touch target
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (on) Color(0xFFE7F3EA) else MaterialTheme.colorScheme.surface)
+            .border(
+                if (on) 0.dp else 1.dp,
+                if (on) Color.Transparent else fg.copy(alpha = 0.45f),
+                RoundedCornerShape(10.dp),
+            )
+            // A chip with nothing behind it is not a button. Mic and Bubble, once granted,
+            // have no further action, and a tappable-looking thing that does nothing when
+            // tapped reads as broken.
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MonoEyebrow, fontSize = 10.sp, color = fg, textAlign = TextAlign.Center)
+    }
+}
+
+/** A full-width secondary action, for the one the status card carries. */
+@Composable
+private fun WideButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable { onClick() }
+            .padding(vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

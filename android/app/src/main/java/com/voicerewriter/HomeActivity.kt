@@ -108,6 +108,20 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * The moment the rating ask gets, if it ever gets one.
+     *
+     * Home on resume is where someone lands straight after a dictation that worked, which is
+     * when the app has just been useful and the judgement being asked for is freshest. It is
+     * also the only screen in the app nobody is in the middle of a task on — the bubble and the
+     * result sheet both are. [RatePrompt] vetoes all but one person in that position; see the
+     * rule there.
+     */
+    override fun onResume() {
+        super.onResume()
+        RatePrompt.maybeAsk(this)
+    }
+
     private data class HomeData(
         val keepHistory: Boolean,
         val groups: List<DayGroup>,
