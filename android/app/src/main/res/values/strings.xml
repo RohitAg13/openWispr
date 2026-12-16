@@ -2,5 +2,9 @@
     <string name="app_name">OpenWispr</string>
     <!-- Shown in the text-selection floating toolbar. Keep it short. -->
     <string name="process_text_label">OpenWispr</string>
+    <string name="tile_label">Dictation</string>
+    <string name="tile_sub_on">On \u00b7 tap to turn off</string>
+    <string name="tile_sub_off">Off \u00b7 tap for Settings</string>
+    <string name="tile_dictation_turned_off">Dictation off. Banking apps should work now. Turn it back on in Settings \u203a Accessibility \u203a OpenWispr.</string>
     <string name="accessibility_description">Lets OpenWispr show the dictation bubble when you tap a text field, and type dictated and rewritten text directly into it.</string>
 </resources>

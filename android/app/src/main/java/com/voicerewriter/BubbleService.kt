@@ -111,7 +111,20 @@ class BubbleService : Service() {
     private lateinit var params: WindowManager.LayoutParams
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /**
+     * Whether the bubble's window is currently added to the WindowManager.
+     *
+     * Gating detaches the window outright rather than hiding the view inside it. Setting the
+     * content View to GONE does already drop the window's surface, so an app looking for an
+     * overlay by geometry sees nothing either way — but the window token still exists, and a
+     * token is something a caller can enumerate. Banking and payment apps audit exactly that
+     * sort of thing, so when the bubble is not wanted we leave nothing at all behind.
+     */
+    private var attached = false
+
     private var dismissView: View? = null
+    private var dismissParams: WindowManager.LayoutParams? = null
+    private var dismissAttached = false
     private var railLeft: View? = null
     private var railRight: View? = null
     private var overlayType = 0
@@ -383,7 +396,7 @@ class BubbleService : Service() {
                             params.y = (cy - contentH() / 2f - pad()).toInt()
                         }
                     }
-                    bubble?.let { wm.updateViewLayout(it, params) }
+                    if (attached) bubble?.let { try { wm.updateViewLayout(it, params) } catch (_: Exception) {} }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -430,12 +443,8 @@ class BubbleService : Service() {
         }
 
         bubble = view
-        try {
-            wm.addView(view, params)
-        } catch (e: Exception) {
-            android.util.Log.e("BubbleService", "addView failed (overlay permission?)", e)
-        }
-        addDismissTarget()
+        attachBubble()
+        buildDismissTarget()
     }
 
     /**
@@ -495,7 +504,14 @@ class BubbleService : Service() {
     // ---- drag-to-dismiss target (bottom center) ----
 
     @SuppressLint("InflateParams")
-    private fun addDismissTarget() {
+    /**
+     * Build the drag-to-remove target, but do not put it on screen.
+     *
+     * It is only meaningful while the bubble is being dragged, so it is attached in
+     * [showDismiss] and detached again in [hideDismiss] rather than sitting there as a
+     * permanently-added window for the sake of a few seconds of use.
+     */
+    private fun buildDismissTarget() {
         dismissSize = dp(64f)
         val padding = dp(16f)
         val frame = FrameLayout(this).apply {
@@ -521,7 +537,7 @@ class BubbleService : Service() {
             y = dp(80f)
         }
         dismissView = frame
-        try { wm.addView(frame, p) } catch (_: Exception) {}
+        dismissParams = p
     }
 
     /** Screen-space center of the dismiss target (top-left coordinate system). */
@@ -541,6 +557,10 @@ class BubbleService : Service() {
 
     private fun showDismiss(over: Boolean) {
         val v = dismissView ?: return
+        if (!dismissAttached) {
+            val p = dismissParams ?: return
+            try { wm.addView(v, p); dismissAttached = true } catch (_: Exception) { return }
+        }
         v.visibility = View.VISIBLE
         v.background = ContextCompat.getDrawable(
             this,
@@ -554,6 +574,10 @@ class BubbleService : Service() {
         val v = dismissView ?: return
         v.visibility = View.GONE
         v.scaleX = 1f; v.scaleY = 1f
+        if (dismissAttached) {
+            try { wm.removeView(v) } catch (_: Exception) {}
+            dismissAttached = false
+        }
     }
 
     // ---- edge rails (shown while dragging) ----
@@ -595,9 +619,15 @@ class BubbleService : Service() {
         r?.apply { visibility = View.VISIBLE; setBackgroundColor(if (nearLeft) RAIL_OFF else RAIL_ON) }
     }
 
+    /**
+     * Take the dock rails back off screen. They are removed, not just hidden: like the dismiss
+     * target they only mean anything mid-drag, and [railView] re-creates them on the next one.
+     */
     private fun hideRails() {
-        railLeft?.visibility = View.GONE
-        railRight?.visibility = View.GONE
+        railLeft?.let { v -> v.visibility = View.GONE; try { wm.removeView(v) } catch (_: Exception) {} }
+        railRight?.let { v -> v.visibility = View.GONE; try { wm.removeView(v) } catch (_: Exception) {} }
+        railLeft = null
+        railRight = null
     }
 
     private fun onTap() {
@@ -733,7 +763,7 @@ class BubbleService : Service() {
     /** Truly visible = on screen and not transparent (a hidden bubble can be VISIBLE w/ alpha 0). */
     private fun isShown(): Boolean {
         val c = bubble ?: return false
-        return c.visibility == View.VISIBLE && c.alpha > 0.01f
+        return attached && c.visibility == View.VISIBLE && c.alpha > 0.01f
     }
 
     /** Re-read the gating preference and apply (e.g. after accessibility connects). */
@@ -746,32 +776,55 @@ class BubbleService : Service() {
 
     private fun ensureVisible() {
         val c = bubble ?: return
+        attachBubble()
         if (c.visibility == View.VISIBLE && c.alpha == 1f) return
         c.visibility = View.VISIBLE
         c.animate().cancel()
         c.alpha = 1f; c.scaleX = 1f; c.scaleY = 1f
     }
 
+    /** Add the bubble's window if it is not already up. Safe to call repeatedly. */
+    private fun attachBubble() {
+        val v = bubble ?: return
+        if (attached) return
+        try {
+            wm.addView(v, params)
+            attached = true
+        } catch (e: Exception) {
+            android.util.Log.e("BubbleService", "addView failed (overlay permission?)", e)
+        }
+    }
+
+    /** Remove the bubble's window entirely. Safe to call repeatedly. */
+    private fun detachBubble() {
+        val v = bubble ?: return
+        if (!attached) return
+        morph?.cancel()
+        try { wm.removeView(v) } catch (_: Exception) {}
+        attached = false
+    }
+
     private fun applyGating(animate: Boolean) {
         val c = bubble ?: return
         c.animate().cancel() // drop any in-flight show/hide so they can't clobber us
         if (shouldShow()) {
-            if (c.visibility == View.VISIBLE && c.alpha >= 1f) return
+            attachBubble()
+            if (attached && c.visibility == View.VISIBLE && c.alpha >= 1f) return
             if (c.visibility != View.VISIBLE) { c.alpha = 0f; c.scaleX = 0.6f; c.scaleY = 0.6f }
             c.visibility = View.VISIBLE
             if (animate && c.alpha < 1f) c.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(170).start()
             else { c.alpha = 1f; c.scaleX = 1f; c.scaleY = 1f }
         } else {
-            if (!isShown()) { c.visibility = View.GONE; return }
+            if (!isShown()) { c.visibility = View.GONE; detachBubble(); return }
             if (animate) {
                 c.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(140)
                     // Re-check intent at the end: a re-focus mid-animation must win, and
                     // must restore full opacity (never leave VISIBLE-but-transparent).
                     .withEndAction {
                         if (shouldShow()) { c.alpha = 1f; c.scaleX = 1f; c.scaleY = 1f }
-                        else c.visibility = View.GONE
+                        else { c.visibility = View.GONE; detachBubble() }
                     }.start()
-            } else { c.alpha = 0f; c.visibility = View.GONE }
+            } else { c.alpha = 0f; c.visibility = View.GONE; detachBubble() }
         }
     }
 
@@ -860,8 +913,10 @@ class BubbleService : Service() {
         morph?.cancel()
         morph = null
         mainHandler.removeCallbacksAndMessages(null)
-        bubble?.let { v -> try { wm.removeView(v) } catch (_: Exception) {} }
-        dismissView?.let { v -> try { wm.removeView(v) } catch (_: Exception) {} }
+        bubble?.let { v -> if (attached) try { wm.removeView(v) } catch (_: Exception) {} }
+        attached = false
+        dismissView?.let { v -> if (dismissAttached) try { wm.removeView(v) } catch (_: Exception) {} }
+        dismissAttached = false
         railLeft?.let { v -> try { wm.removeView(v) } catch (_: Exception) {} }
         railRight?.let { v -> try { wm.removeView(v) } catch (_: Exception) {} }
         bubble = null
