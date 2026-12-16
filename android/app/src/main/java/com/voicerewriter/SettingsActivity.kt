@@ -571,6 +571,40 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                 }
             }
 
+            // ---------------- BANKING APPS ----------------
+            //
+            // Banking and payment apps refuse to run while an accessibility service is enabled.
+            // Measured: ICICI iMobile names OpenWispr and closes itself on a countdown; Google Pay
+            // blocks the payment after the PIN. They read the system's list of *enabled* services
+            // and do not care whether ours is doing anything, so there is no setting inside the
+            // service that satisfies them — only actually leaving that list, which is what
+            // disableSelf() does. The bubble goes too, because Google Pay never says which of the
+            // two it objected to.
+            //
+            // The switch is asymmetric on purpose: off is one tap, on is a trip to Settings,
+            // because no app can enable its own accessibility service. Saying so in the subtitle
+            // beats a switch that silently springs back.
+            Section("Banking & payment apps") {
+                Card {
+                    ToggleRow(
+                        "Dictation",
+                        if (a11yEnabled) "On · banking apps may block payments. Turn off before paying."
+                        else "Off · banking apps should work. Tap to turn back on in Settings.",
+                        a11yEnabled,
+                    ) { want ->
+                        if (want) {
+                            openA11ySettings()
+                        } else {
+                            OpenWisprAccessibilityService.disableFromUser()
+                            SetupUtils.stopBubble(context)
+                            bubbleOn = false
+                            a11yEnabled = false
+                            Toast.makeText(context, R.string.tile_dictation_turned_off, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+
             // ---------------- PRIVACY ----------------
             Section("Privacy") {
                 Card {
