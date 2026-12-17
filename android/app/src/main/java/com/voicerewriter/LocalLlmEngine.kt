@@ -23,7 +23,13 @@ import kotlinx.coroutines.sync.withLock
  */
 object LocalLlmEngine {
 
+    /** Shared with the engine's own timings so one logcat filter catches the whole stage. */
+    private const val PERF_TAG = "AiChatPerf"
+
     private val mutex = Mutex()
+
+    /** Which GGUF the resident engine holds, null when nothing is loaded. Guarded by [mutex]. */
+    private var loadedPath: String? = null
 
     /** Cap output to roughly the input size so a looping model can't ramble. */
     private fun predictLengthFor(text: String): Int {
@@ -57,16 +63,48 @@ object LocalLlmEngine {
         }
         val engine = AiChat.getInferenceEngine(context.applicationContext)
 
+        // The whole polish stage is timed here, and the engine logs its own prefill/decode split
+        // on the AiChatPerf tag. Both are needed to read the result: this number minus the
+        // engine's prefill+decode is what the per-call teardown and reload below actually costs,
+        // which is the thing to know before optimizing anything inside inference.
+        val tStage0 = System.nanoTime()
+        var setupNanos = 0L
+
+        var setupPath = "reload"
+
         mutex.withLock {
+            val tSetup0 = System.nanoTime()
             awaitReady(engine)
-            // Fresh load every time → independent rewrites + known-good engine state.
-            if (engine.state.value is InferenceEngine.State.ModelReady) {
-                engine.cleanUp()
-                awaitInitialized(engine)
+            // Rewrites have to be independent of each other, which used to mean unloading and
+            // reloading the model before every one. Measured on a Pixel, that cost 1.9-2.1s of a
+            // 2.7s short polish, and only ~0.5s of it was prefilling the system prompt: the rest
+            // was reading a 396MB GGUF back off flash for weights that cannot change. Keeping the
+            // weights resident and rebuilding everything else around them buys that back.
+            //
+            // The weights are the whole cache key. The system prompt is not, even though it
+            // carries the per-app tone and the polish level, because it is prefilled again on
+            // every call either way.
+            val weightsReusable = loadedPath == file.absolutePath &&
+                engine.state.value is InferenceEngine.State.ModelReady
+            if (weightsReusable && engine.resetForNewConversation()) {
+                setupPath = "warm"
+            } else {
+                if (engine.state.value is InferenceEngine.State.ModelReady) {
+                    engine.cleanUp()
+                    awaitInitialized(engine)
+                }
+                // A load that fails part-way must not leave the next call believing the weights
+                // are resident.
+                loadedPath = null
+                engine.loadModel(file.absolutePath)
+                loadedPath = file.absolutePath
             }
-            engine.loadModel(file.absolutePath)
-            engine.setSystemPrompt(system) // must be right after load
+            // Both paths land here needing a system prompt, and this is what clears the KV cache,
+            // the chat history and the sampler, so it is what makes the rewrite independent.
+            engine.setSystemPrompt(system)
+            setupNanos = System.nanoTime() - tSetup0
         }
+        Log.i(PERF_TAG, "setup=${setupNanos / 1_000_000}ms path=$setupPath")
 
         Log.i("LocalLlmEngine", "model=${settings.model} userLen=${user.length} userTail='${user.takeLast(160)}'")
         // Suppress emission once the model starts repeating, but DON'T cancel the
@@ -87,6 +125,13 @@ object LocalLlmEngine {
                 }
         )
         Log.i("LocalLlmEngine", "raw='${acc.toString().take(240)}'")
+        Log.i(
+            PERF_TAG,
+            "stage=${(System.nanoTime() - tStage0) / 1_000_000}ms " +
+                "setup=${setupNanos / 1_000_000}ms path=$setupPath model=${settings.model} " +
+                "inputWords=${text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }} " +
+                "cap=${predictLengthFor(text)} stoppedEarly=$stopped",
+        )
     }
 
     /** Wait until the engine is idle (initialized or a model is ready). */

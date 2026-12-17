@@ -260,10 +260,26 @@ static std::vector<common_chat_msg> chat_msgs;
 static llama_pos system_prompt_position;
 static llama_pos current_position;
 
+// Token counts of the most recent prefill of each kind, so the Kotlin layer can turn its
+// wall-clock measurements into tokens/sec. Prefill and decode have very different costs per
+// token, and the system prompt (static per app category) is prefilled separately from the user
+// turn (the transcript), so the two are counted apart: that split is what says whether caching
+// a static prefix is worth more than streaming the transcript in.
+static int last_system_prompt_tokens;
+static int last_user_prompt_tokens;
+
 static void reset_long_term_states(const bool clear_kv_cache = true) {
     chat_msgs.clear();
     system_prompt_position = 0;
     current_position = 0;
+
+    // The sampler accumulates repetition penalties over every token it has ever accepted, so it
+    // is long-term state too. It used to be reset only by being destroyed and rebuilt, which
+    // happened to be what unloading the model did; now that a model can stay resident across
+    // conversations, this has to be explicit. Miss it and consecutive rewrites stay coupled
+    // through the penalties alone, with no symptom beyond the second reply drifting.
+    if (g_sampler)
+        common_sampler_reset(g_sampler);
 
     if (clear_kv_cache)
         llama_memory_clear(llama_get_memory(g_context), false);
@@ -396,6 +412,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
 
     // Update position
     system_prompt_position = current_position = (int) system_tokens.size();
+    last_system_prompt_tokens = (int) system_tokens.size();
     return 0;
 }
 
@@ -437,6 +454,9 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
         LOGw("%s: User prompt too long! Skipped %d tokens!", __func__, skipped_tokens);
     }
 
+    // Counted after the truncation above, so this is what was actually decoded.
+    last_user_prompt_tokens = (int) user_tokens.size();
+
     // Decode user tokens in batches
     if (decode_tokens_in_batches(g_context, g_batch, user_tokens, current_position, true)) {
         LOGe("%s: llama_decode() failed!", __func__);
@@ -447,6 +467,81 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
     current_position += user_prompt_size;
     stop_generation_position = current_position + user_prompt_size + n_predict;
     return 0;
+}
+
+/**
+ * Rebuild the context and the sampler around the already-loaded weights.
+ *
+ * This is what lets a rewrite be independent of the one before it without re-reading a 396MB GGUF
+ * off flash for weights that cannot change. Everything mutable is thrown away and built again, so
+ * the state a conversation starts from is the state a fresh load would have produced.
+ *
+ * It is deliberately a rebuild and not a reset. Two cheaper versions were measured first: rolling
+ * the KV cache back to the end of the system prompt, and clearing the cache outright while keeping
+ * the context. Both left the output dependent on what had been rewritten before it: one test
+ * transcript came out as "last night, and I think" when it followed a different rewrite but "last
+ * night and I think" when it followed itself, where the reload path gave the latter six times out
+ * of six. Clearing the cache and resetting the sampler did not account for it, so rather than go on
+ * guessing at which part of llama_context carries the dependency, this drops the whole thing.
+ *
+ * None of which makes the output reproducible, and nothing here is trying to. The sampler runs at
+ * temperature with no fixed seed, so a transcript whose next token is a near-tie comes out
+ * differently from one call to the next on any path -- measured on the reload path too, where a
+ * second test transcript gave three different endings in six runs. The goal is only that a rewrite
+ * not depend on the rewrites before it.
+ *
+ * Returns non-zero if there are no weights to rebuild around, or if the rebuild fails, in which
+ * case the caller must fall back to a full load.
+ */
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_rebuildContext(
+        JNIEnv * /*unused*/,
+        jobject /*unused*/
+) {
+    if (!g_model) {
+        LOGw("%s: no model loaded to rebuild around", __func__);
+        return 1;
+    }
+
+    common_sampler_free(g_sampler);
+    g_sampler = nullptr;
+    llama_free(g_context);
+    g_context = nullptr;
+
+    auto *context = init_context(g_model);
+    if (!context) {
+        LOGe("%s: llama_init_from_model() failed!", __func__);
+        return 2;
+    }
+    g_context = context;
+    g_sampler = new_sampler(DEFAULT_SAMPLER_TEMP);
+
+    // The cache is new, so there is nothing to clear -- and clearing would only reach the context
+    // that was just freed.
+    reset_long_term_states(/* clear_kv_cache = */ false);
+    reset_short_term_states();
+
+    LOGi("%s: context and sampler rebuilt, weights kept", __func__);
+    return 0;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_lastSystemPromptTokenCount(
+        JNIEnv * /*unused*/,
+        jobject /*unused*/
+) {
+    return last_system_prompt_tokens;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_lastUserPromptTokenCount(
+        JNIEnv * /*unused*/,
+        jobject /*unused*/
+) {
+    return last_user_prompt_tokens;
 }
 
 static bool is_valid_utf8(const char *string) {
