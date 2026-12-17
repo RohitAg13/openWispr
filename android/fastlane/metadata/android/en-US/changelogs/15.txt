@@ -1,0 +1,4 @@
+A short dictation now comes back about twice as fast.
+
+• The cleanup step used to load its model from scratch before every single dictation. It now keeps it ready, which takes a short one from roughly three and a half seconds down to two.
+• Transcription also runs while you are still speaking now, instead of starting when you stop, so a long dictation has less left to finish when you do.
