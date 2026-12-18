@@ -74,7 +74,7 @@ class AudioRecorder(private val context: Context) {
     private var record: AudioRecord? = null
     private var worker: Thread? = null
     @Volatile private var recording = false
-    @Volatile private var lastPeak = 0 // most recent buffer peak, for the waveform
+    private val peaks = PeakHold() // loudest read since the meters last polled; see [PeakHold]
     private val chunks = ArrayList<ShortArray>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -97,8 +97,11 @@ class AudioRecorder(private val context: Context) {
     @Volatile var vadActive: Boolean = false
         private set
 
-    /** Current peak amplitude (0..32767) for waveform visualization. */
-    fun amplitude(): Int = lastPeak
+    /**
+     * Loudest peak amplitude (0..32767) since the previous call, for the level meters. Taking
+     * it starts a new window, so this has one caller: the meter poll.
+     */
+    fun amplitude(): Int = peaks.take()
 
     /**
      * Set before [start] to have the take cut at pauses while it is recorded ([PauseSegmenter]):
@@ -131,7 +134,7 @@ class AudioRecorder(private val context: Context) {
     fun start(vadAutoStop: Boolean = false, onAutoStop: (() -> Unit)? = null) {
         if (recording) return
         chunks.clear()
-        lastPeak = 0
+        peaks.clear()
         totalSamples = 0
         speechStarted = false
         firstSpeechSample = 0
@@ -178,7 +181,7 @@ class AudioRecorder(private val context: Context) {
                     val a = abs(buf[i].toInt())
                     if (a > peak) peak = a
                 }
-                lastPeak = peak
+                peaks.offer(peak)
                 synchronized(chunks) { chunks.add(buf.copyOf(n)) }
                 totalSamples += n
                 if (n != frame) segmenter = null // cut points assume whole frames; finish this take whole
