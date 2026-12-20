@@ -81,12 +81,16 @@ object LocalLlmEngine {
             // was reading a 396MB GGUF back off flash for weights that cannot change. Keeping the
             // weights resident and rebuilding everything else around them buys that back.
             //
-            // The weights are the whole cache key. The system prompt is not, even though it
-            // carries the per-app tone and the polish level, because it is prefilled again on
-            // every call either way.
+            // The weights are the whole cache key for the model. The system prompt (per-app tone,
+            // polish level) has its own cache one level down: the state right after prefilling it
+            // is kept, so a prompt seen before is restored in a few ms instead of rebuilding the
+            // context and prefilling it again. Restoring gives the same cache a fresh prefill
+            // does, plus a new sampler and chat history, so rewrites stay independent.
             val weightsReusable = loadedPath == file.absolutePath &&
                 engine.state.value is InferenceEngine.State.ModelReady
-            if (weightsReusable && engine.resetForNewConversation()) {
+            if (weightsReusable && engine.restoreSystemPrompt(system)) {
+                setupPath = "snapshot"
+            } else if (weightsReusable && engine.resetForNewConversation()) {
                 setupPath = "warm"
             } else {
                 if (engine.state.value is InferenceEngine.State.ModelReady) {
@@ -99,9 +103,10 @@ object LocalLlmEngine {
                 engine.loadModel(file.absolutePath)
                 loadedPath = file.absolutePath
             }
-            // Both paths land here needing a system prompt, and this is what clears the KV cache,
-            // the chat history and the sampler, so it is what makes the rewrite independent.
-            engine.setSystemPrompt(system)
+            // The rebuild and reload paths land here needing a system prompt, and this is what
+            // clears the KV cache, the chat history and the sampler, so it is what makes the
+            // rewrite independent. (A restored snapshot already did all three.)
+            if (setupPath != "snapshot") engine.setSystemPrompt(system)
             setupNanos = System.nanoTime() - tSetup0
         }
         Log.i(PERF_TAG, "setup=${setupNanos / 1_000_000}ms path=$setupPath")

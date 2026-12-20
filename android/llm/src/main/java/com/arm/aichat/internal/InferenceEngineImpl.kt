@@ -124,6 +124,9 @@ internal class InferenceEngineImpl private constructor(
     /** Token count of the most recent system-prompt prefill. See [PERF_TAG]. */
     private external fun rebuildContext(): Int
 
+    /** 0 if a snapshot of this system prompt was restored, nonzero if there is none. */
+    private external fun restoreSystemPromptSnapshot(systemPrompt: String): Int
+
     private external fun lastSystemPromptTokenCount(): Int
 
     /** Token count of the most recent user-prompt prefill. See [PERF_TAG]. */
@@ -337,6 +340,23 @@ internal class InferenceEngineImpl private constructor(
             benchModel(pp, tg, pl, nr).also {
                 _state.value = InferenceEngine.State.ModelReady
             }
+        }
+
+    override suspend fun restoreSystemPrompt(systemPrompt: String): Boolean =
+        withContext(llamaDispatcher) {
+            if (_state.value !is InferenceEngine.State.ModelReady) return@withContext false
+            val t0 = System.nanoTime()
+            val restored = restoreSystemPromptSnapshot(systemPrompt) == 0
+            if (restored) {
+                Log.i(
+                    PERF_TAG,
+                    "restore=${perfMs(System.nanoTime() - t0)}ms tokens=${lastSystemPromptTokenCount()} (system prompt snapshot)",
+                )
+                // Exactly where setSystemPrompt would have left things.
+                _cancelGeneration = false
+                _readyForSystemPrompt = false
+            }
+            restored
         }
 
     /**
