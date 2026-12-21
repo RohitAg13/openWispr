@@ -588,27 +588,31 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
  * off flash for weights that cannot change. Everything mutable is thrown away and built again, so
  * the state a conversation starts from is the state a fresh load would have produced.
  *
- * It is deliberately a rebuild and not a reset. Two cheaper versions were measured first: rolling
- * the KV cache back to the end of the system prompt, and clearing the cache outright while keeping
- * the context. Both left the output dependent on what had been rewritten before it: one test
- * transcript came out as "last night, and I think" when it followed a different rewrite but "last
- * night and I think" when it followed itself, where the reload path gave the latter six times out
- * of six. Clearing the cache and resetting the sampler did not account for it, so rather than go on
- * guessing at which part of llama_context carries the dependency, this drops the whole thing.
+ * It is a rebuild and not a reset, which began as a claim about correctness and is now only a
+ * conservative default. Two cheaper versions were measured before it: rolling the KV cache back to
+ * the end of the system prompt, and clearing the cache outright while keeping the context. One test
+ * transcript came out as "last night, and I think" after a different rewrite but "last night and I
+ * think" after itself, against six of six for the latter on the reload path, and that was read as a
+ * state dependence the cheaper resets did not clear.
  *
- * restoreSystemPromptSnapshot above does keep the context, for a system prompt that has been
- * prefilled before: it clears the cache, copies in the state saved right after that prefill, and
- * replaces the sampler and chat history. Under greedy decoding on the CPU backend, the logits it
- * produces after an unrelated rewrite were bit-for-bit those of a fresh load, and the two cheaper
- * resets above matched as well. That was an x86 build of this llama.cpp, so it does not rule out a
- * device-specific effect. This rebuild remains the path for a prompt seen for the first time, and
- * the fallback whenever no snapshot can be restored.
+ * It was not. Re-measured on the same Pixel with more runs, that transcript produced the comma once
+ * in eight forced reloads -- on the reload path itself, the reference the first reading had called
+ * clean -- and not once in eight consecutive runs through the snapshot restore below. The comma is
+ * a near-tie the sampler resolves differently from one call to the next, at roughly one run in ten,
+ * and six runs were never enough to see it. So nothing here is known to carry a dependency between
+ * rewrites and the rewind was probably fine. What keeps this a rebuild is only that it is now cheap
+ * enough not to be worth revisiting: it runs for a prompt seen for the first time, and as the
+ * fallback when no snapshot can be restored.
  *
- * None of which makes the output reproducible, and nothing here is trying to. The sampler runs at
- * temperature with no fixed seed, so a transcript whose next token is a near-tie comes out
- * differently from one call to the next on any path -- measured on the reload path too, where a
- * second test transcript gave three different endings in six runs. The goal is only that a rewrite
- * not depend on the rewrites before it.
+ * restoreSystemPromptSnapshot above keeps the context for a prompt prefilled before: it clears the
+ * cache, copies in the state saved right after that prefill, and replaces the sampler and the chat
+ * history. Under greedy decoding its logits after an unrelated rewrite were bit-for-bit those of a
+ * fresh load, as were both cheaper resets, on an x86 build of this llama.cpp; on a Pixel 7 its
+ * output matched the reload path across the runs above.
+ *
+ * The near-tie is DEFAULT_SAMPLER_TEMP with no fixed seed, so nothing here makes the output
+ * reproducible and nothing is trying to: a second transcript gave three different endings in six
+ * runs on the reload path. The goal is only that a rewrite not depend on the rewrites before it.
  *
  * Returns non-zero if there are no weights to rebuild around, or if the rebuild fails, in which
  * case the caller must fall back to a full load.
