@@ -50,6 +50,13 @@ interface InferenceEngine {
     suspend fun resetForNewConversation(): Boolean
 
     /**
+     * Stand-in for [resetForNewConversation] followed by [setSystemPrompt]: if [systemPrompt] was
+     * prefilled before with these weights, restore that state and return true. Otherwise change
+     * nothing and return false, and the caller takes the usual path.
+     */
+    suspend fun restoreSystemPrompt(systemPrompt: String): Boolean = false
+
+    /**
      * Unloads the currently loaded model.
      */
     fun cleanUp()

@@ -3,6 +3,9 @@
 #include <iomanip>
 #include <cmath>
 #include <string>
+#include <vector>
+#include <chrono>
+#include <algorithm>
 #include <unistd.h>
 #include <sampling.h>
 
@@ -39,6 +42,22 @@ static llama_batch                        g_batch;
 static common_chat_templates_ptr          g_chat_templates;
 static common_sampler                   * g_sampler;
 
+/**
+ * System prompt snapshots: the sequence's KV state right after a system prompt was prefilled,
+ * keyed by the exact prompt text. Restoring one is the same state a fresh prefill of that prompt
+ * produces (checked byte for byte when it is taken), without rebuilding the context or prefilling
+ * again. Several are kept because the prompt varies with the app's tone and the polish level.
+ * Any model (re)load clears them: the layout belongs to the model they came from.
+ */
+struct SystemPromptSnapshot {
+    std::string key;
+    std::vector<uint8_t> data;
+    std::vector<common_chat_msg> msgs;
+    int n_tokens = 0;
+};
+static std::vector<SystemPromptSnapshot> g_snapshots;   // most recently taken last
+constexpr size_t MAX_SNAPSHOTS = 4;
+
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_init(JNIEnv *env, jobject /*unused*/, jstring nativeLibDir) {
@@ -64,6 +83,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_load(JNIEnv *env, jobject, jstr
     const auto *model_path = env->GetStringUTFChars(jmodel_path, 0);
     LOGd("%s: Loading model from: \n%s\n", __func__, model_path);
 
+    g_snapshots.clear();
     auto *model = llama_model_load_from_file(model_path, model_params);
     env->ReleaseStringUTFChars(jmodel_path, model_path);
     if (!model) {
@@ -366,6 +386,90 @@ static int decode_tokens_in_batches(
     return 0;
 }
 
+static double ms_since(const std::chrono::steady_clock::time_point &t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+/**
+ * Take a snapshot of the system prompt that was just prefilled into a fresh cache. Before keeping
+ * it, put it back into a cleared cache and read it out again: a snapshot that does not come back
+ * byte for byte is never used, so a backend that cannot round-trip its cache only costs speed.
+ * Returns false when the check failed after touching the cache, which the caller must then
+ * prefill again.
+ */
+static bool save_system_prompt_snapshot(const std::string &key) {
+    const auto t0 = std::chrono::steady_clock::now();
+    SystemPromptSnapshot snap;
+    snap.key = key;
+    snap.data.resize(llama_state_seq_get_size(g_context, 0));
+    const size_t written = llama_state_seq_get_data(g_context, snap.data.data(), snap.data.size(), 0);
+    if (written == 0) {
+        LOGw("%s: could not read the cache; rewrites keep rebuilding", __func__);
+        return true; // nothing was touched, the cache still holds the prompt
+    }
+    snap.data.resize(written);
+    snap.msgs = chat_msgs;
+    snap.n_tokens = current_position;
+
+    llama_memory_clear(llama_get_memory(g_context), false);
+    bool identical = llama_state_seq_set_data(g_context, snap.data.data(), snap.data.size(), 0) == snap.data.size();
+    if (identical) {
+        std::vector<uint8_t> again(llama_state_seq_get_size(g_context, 0));
+        identical = llama_state_seq_get_data(g_context, again.data(), again.size(), 0) == snap.data.size() &&
+                    std::equal(snap.data.begin(), snap.data.end(), again.begin());
+    }
+    LOGi("%s: %zu bytes for %d tokens in %.1f ms, round-trip identical=%s",
+         __func__, snap.data.size(), snap.n_tokens, ms_since(t0), identical ? "true" : "false");
+    if (!identical) return false; // the cache is in an unknown state: the caller prefills again
+
+    for (auto it = g_snapshots.begin(); it != g_snapshots.end(); ++it) {
+        if (it->key == key) { g_snapshots.erase(it); break; }
+    }
+    g_snapshots.push_back(std::move(snap));
+    if (g_snapshots.size() > MAX_SNAPSHOTS) g_snapshots.erase(g_snapshots.begin());
+    return true;
+}
+
+/**
+ * Stand-in for rebuildContext + processSystemPrompt when [jsystem_prompt] has a snapshot: the
+ * cache is cleared and the snapshot copied in, the sampler is replaced (no repetition history
+ * from earlier rewrites) and the chat history set back to just the system message. Returns 0 on
+ * success, nonzero when there is no snapshot for this prompt (the caller then rebuilds).
+ */
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_restoreSystemPromptSnapshot(
+        JNIEnv *env,
+        jobject /*unused*/,
+        jstring jsystem_prompt
+) {
+    if (!g_model || !g_context) return 1;
+    const auto *chars = env->GetStringUTFChars(jsystem_prompt, nullptr);
+    const std::string key(chars);
+    env->ReleaseStringUTFChars(jsystem_prompt, chars);
+
+    auto it = std::find_if(g_snapshots.begin(), g_snapshots.end(),
+                           [&](const SystemPromptSnapshot &snap) { return snap.key == key; });
+    if (it == g_snapshots.end()) return 2;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    reset_short_term_states();
+    common_sampler_free(g_sampler);
+    g_sampler = new_sampler(DEFAULT_SAMPLER_TEMP);
+    llama_memory_clear(llama_get_memory(g_context), false);
+    if (llama_state_seq_set_data(g_context, it->data.data(), it->data.size(), 0) != it->data.size()) {
+        LOGw("%s: restore failed; dropping the snapshot", __func__);
+        g_snapshots.erase(it);
+        reset_long_term_states();
+        return 3;
+    }
+    chat_msgs = it->msgs;
+    system_prompt_position = current_position = it->n_tokens;
+    last_system_prompt_tokens = it->n_tokens;
+    LOGi("%s: %d tokens in %.1f ms", __func__, it->n_tokens, ms_since(t0));
+    return 0;
+}
+
 extern "C"
 JNIEXPORT jint JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
@@ -380,6 +484,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
     // Obtain system prompt from JEnv
     const auto *system_prompt = env->GetStringUTFChars(jsystem_prompt, nullptr);
     LOGd("%s: System prompt received: \n%s", __func__, system_prompt);
+    const std::string snapshot_key(system_prompt);
     std::string formatted_system_prompt(system_prompt);
 
     // Format system prompt if applicable
@@ -413,6 +518,13 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
     // Update position
     system_prompt_position = current_position = (int) system_tokens.size();
     last_system_prompt_tokens = (int) system_tokens.size();
+    if (!save_system_prompt_snapshot(snapshot_key)) {
+        llama_memory_clear(llama_get_memory(g_context), false);
+        if (decode_tokens_in_batches(g_context, g_batch, system_tokens, 0)) {
+            LOGe("%s: llama_decode() failed after a snapshot check!", __func__);
+            return 2;
+        }
+    }
     return 0;
 }
 
@@ -483,6 +595,14 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
  * night and I think" when it followed itself, where the reload path gave the latter six times out
  * of six. Clearing the cache and resetting the sampler did not account for it, so rather than go on
  * guessing at which part of llama_context carries the dependency, this drops the whole thing.
+ *
+ * restoreSystemPromptSnapshot above does keep the context, for a system prompt that has been
+ * prefilled before: it clears the cache, copies in the state saved right after that prefill, and
+ * replaces the sampler and chat history. Under greedy decoding on the CPU backend, the logits it
+ * produces after an unrelated rewrite were bit-for-bit those of a fresh load, and the two cheaper
+ * resets above matched as well. That was an x86 build of this llama.cpp, so it does not rule out a
+ * device-specific effect. This rebuild remains the path for a prompt seen for the first time, and
+ * the fallback whenever no snapshot can be restored.
  *
  * None of which makes the output reproducible, and nothing here is trying to. The sampler runs at
  * temperature with no fixed seed, so a transcript whose next token is a near-tie comes out
@@ -641,6 +761,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_generateNextToken(
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_unload(JNIEnv * /*unused*/, jobject /*unused*/) {
+    g_snapshots.clear();
     // Reset long-term & short-term states
     reset_long_term_states();
     reset_short_term_states();
