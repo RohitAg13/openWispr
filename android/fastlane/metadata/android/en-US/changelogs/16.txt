@@ -1,0 +1,4 @@
+The cleanup step is quicker again, and the level meter keeps up with you.
+
+• Getting the cleanup model ready used to take about a second before every dictation. It now restores a saved snapshot instead, which is near-instant, and takes a short cleanup from roughly two seconds to just over one.
+• The recording level meter now shows the loudest moment since it last refreshed, so quick syllables stop slipping past it.
