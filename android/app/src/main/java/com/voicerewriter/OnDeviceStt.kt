@@ -12,6 +12,8 @@ object OnDeviceStt {
 
     fun isParakeet(modelId: String): Boolean = ParakeetModelManager.forId(modelId) != null
 
+    fun isTinyAsr(modelId: String): Boolean = TinyAsrModelManager.forId(modelId) != null
+
     /**
      * Resolve a stored [Settings.sttModel] to a concrete on-device model id. A blank or
      * unrecognized value (e.g. a fresh install, where the field is empty) falls back to the
@@ -43,8 +45,16 @@ object OnDeviceStt {
      */
     @JvmOverloads
     fun resolveModel(modelId: String, language: String = DictationLanguage.DEFAULT): String {
-        val known = isParakeet(modelId) || WhisperModelManager.MODELS.any { it.id == modelId }
+        val known = isParakeet(modelId) || isTinyAsr(modelId) ||
+            WhisperModelManager.MODELS.any { it.id == modelId }
         val id = if (known) modelId else Defaults.STT_PROVIDERS.getValue("local").defaultModel
+        // tinyasr packs are multi-language and there is no pack for every dictation language,
+        // so language picks the pack; a language no pack covers falls through to the Parakeet/
+        // Whisper routing below rather than decoding with a transducer that never saw it.
+        if (isTinyAsr(id)) {
+            TinyAsrModelManager.forLanguage(language)?.let { return it.modelId }
+            return ParakeetModelManager.forLanguage(language)?.modelId ?: WhisperModelManager.DEFAULT_MODEL
+        }
         // An explicit Whisper choice is left alone: whisper.cpp handles every language itself.
         if (!isParakeet(id)) return id
         return ParakeetModelManager.forLanguage(language)?.modelId ?: WhisperModelManager.DEFAULT_MODEL
@@ -57,9 +67,9 @@ object OnDeviceStt {
      */
     fun resolveModel(context: Context, modelId: String, language: String): String {
         val id = resolveModel(modelId, language)
-        // A Parakeet bundle is already the right answer for this language; only the Whisper
-        // fallback has sizes to choose between.
-        if (isParakeet(id)) return id
+        // A Parakeet bundle or tinyasr pack is already the right answer for this language;
+        // only the Whisper fallback has sizes to choose between.
+        if (isParakeet(id) || isTinyAsr(id)) return id
         if (WhisperModelManager.MODELS.any { it.id == modelId }) return id
         // Biggest-first: GENERIC is ordered tiny -> small, and accuracy tracks size. It excludes
         // the transliterating fine-tunes on purpose: the Hinglish model emits Roman script, so
@@ -76,7 +86,9 @@ object OnDeviceStt {
     @JvmOverloads
     fun isReady(context: Context, modelId: String, language: String = DictationLanguage.DEFAULT): Boolean =
         resolveModel(context, modelId, language).let { id ->
-            ParakeetModelManager.forId(id)?.isReady(context) ?: WhisperModelManager.isReady(context, id)
+            TinyAsrModelManager.forId(id)?.isReady(context)
+                ?: ParakeetModelManager.forId(id)?.isReady(context)
+                ?: WhisperModelManager.isReady(context, id)
         }
 
     /**
@@ -90,6 +102,9 @@ object OnDeviceStt {
     suspend fun transcribe(context: Context, settings: Settings, samples: FloatArray, biasPrompt: String? = null): String {
         val id = resolveModel(context, settings.sttModel, settings.sttLanguage)
         val s = if (id != settings.sttModel) settings.copy(sttModel = id) else settings
+        TinyAsrModelManager.forId(id)?.let { pack ->
+            return LocalTinyAsrStt.transcribe(context, s, samples, biasPrompt, pack)
+        }
         val bundle = ParakeetModelManager.forId(id)
         return if (bundle != null) LocalParakeetStt.transcribe(context, s, samples, biasPrompt, bundle)
         else LocalWhisperStt.transcribe(context, s, samples, biasPrompt)
@@ -102,8 +117,10 @@ object OnDeviceStt {
         biasPrompt: String? = null,
         language: String = DictationLanguage.DEFAULT,
     ) = resolveModel(context, modelId, language).let { id ->
+        val pack = TinyAsrModelManager.forId(id)
         val bundle = ParakeetModelManager.forId(id)
-        if (bundle != null) LocalParakeetStt.warm(context, biasPrompt, bundle)
+        if (pack != null) LocalTinyAsrStt.warm(context, pack)
+        else if (bundle != null) LocalParakeetStt.warm(context, biasPrompt, bundle)
         else LocalWhisperStt.warm(context, id)
     }
 }

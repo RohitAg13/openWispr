@@ -130,6 +130,7 @@ dependencies {
 
     implementation(project(":lib")) // on-device whisper.cpp
     implementation(project(":llm")) // on-device llama.cpp (ARM aichat)
+    implementation(project(":tinyasr")) // on-device tinyasr (Zipformer RNN-T, hotword biasing)
     // Silero VAD (ai.onnxruntime Java API). 1.22.0 is the first release whose arm64 .so files —
     // both libonnxruntime.so and libonnxruntime4j_jni.so — are 16 KB page aligned; 1.19.2 shipped
     // 4 KB, which Android 16 devices with 16 KB pages can only run in compatibility mode.
