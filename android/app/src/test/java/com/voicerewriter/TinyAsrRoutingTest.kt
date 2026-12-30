@@ -117,6 +117,22 @@ class TinyAsrRoutingTest {
         }
     }
 
+    @Test fun `a hindi dictation has a downloadable engine to wait on`() {
+        // The regression this guards: both dictation paths used to kick the download via
+        // OnDeviceStt.parakeetBundle(), which is null for every non-Parakeet engine. Once Hindi
+        // resolved to tinyasr that meant a spinner that waited out its timeout and then told
+        // the user to open Settings, with no download ever started.
+        val routed = OnDeviceStt.resolveModel(ParakeetModelManager.ENGLISH.modelId, "hi")
+        assertNull(
+            "if this ever stops being null the old code path was fine and this test is moot",
+            ParakeetModelManager.forId(routed),
+        )
+        assertNotNull(
+            "nothing would start the download for a Hindi dictation",
+            TinyAsrModelManager.forId(routed),
+        )
+    }
+
     @Test fun `the orphan sweep knows every name a tinyasr download writes`() {
         // sweepOrphans deletes <base><sidecar> when <base> is not a file the app offers, so a
         // missing name here means it deletes a file mid-write: the download loses its resume

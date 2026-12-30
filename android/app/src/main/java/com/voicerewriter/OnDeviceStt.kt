@@ -124,6 +124,26 @@ object OnDeviceStt {
     fun parakeetBundle(modelId: String, language: String = DictationLanguage.DEFAULT): ParakeetBundle? =
         ParakeetModelManager.forId(resolveModel(modelId, language))
 
+    /**
+     * Start downloading whichever engine this user's settings resolve to, if it isn't here yet.
+     * Idempotent, and safe to call on every dictation attempt.
+     *
+     * The dictation paths call this when [isReady] says no, then sit on a spinner until it
+     * lands. They used to ask [parakeetBundle] directly, which returns null for every
+     * non-Parakeet engine — so once a language could resolve to tinyasr, "not downloaded" meant
+     * a spinner that waited out its timeout and then told the user to go to Settings, with no
+     * download ever started. Routing by engine rather than by Parakeet-or-nothing is the point
+     * of this function existing.
+     *
+     * Whisper is deliberately not started here. Its resolved id is a registry default rather
+     * than something the user chose, and silently pulling 488MB is worse than the error.
+     */
+    fun ensureEngineDownloading(context: Context, modelId: String, language: String) {
+        val id = resolveModel(modelId, language)
+        TinyAsrModelManager.forId(id)?.ensureDownloading(context)
+            ?: ParakeetModelManager.forId(id)?.ensureDownloading(context)
+    }
+
     suspend fun transcribe(context: Context, settings: Settings, samples: FloatArray, biasPrompt: String? = null): String {
         val id = resolveModel(context, settings.sttModel, settings.sttLanguage)
         val s = if (id != settings.sttModel) settings.copy(sttModel = id) else settings

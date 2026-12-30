@@ -524,8 +524,9 @@ class DictationController(
 
         // Resolved through the language, not read off sttModel: a German user with "parakeet"
         // stored is waiting on the multilingual bundle, and kicking off the English one would
-        // download 631MB that this dictation will never use.
-        OnDeviceStt.parakeetBundle(settings.sttModel, settings.sttLanguage)?.ensureDownloading(appContext)
+        // download 631MB that this dictation will never use. A Hindi user is waiting on a
+        // tinyasr pack, which is why this goes through the engine-agnostic entry point.
+        OnDeviceStt.ensureEngineDownloading(appContext, settings.sttModel, settings.sttLanguage)
         _error.value = null
         _stage.value = Stage.WAITING_MODEL
         scope.launch {
