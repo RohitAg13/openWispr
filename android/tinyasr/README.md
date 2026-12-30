@@ -62,6 +62,28 @@ Re-run it when `native/` changes or the pinned rev moves. The `.so` is gitignore
 generated object code does not belong in git (see `android/mlc4j` for how that goes). CI builds
 it before Gradle — see the "Build tinyasr JNI shim" step in `ci.yml` and `release.yml`.
 
+## Testing the JNI boundary
+
+`:app`'s unit tests cover routing, but nothing there loads the `.so`. The native path is
+exercised by `tinyasr/src/androidTest/.../TinyAsrJniTest.kt`, on a real device:
+
+```
+adb shell mkdir -p /data/local/tmp/tinyasr/wav/bench
+adb push en-ru-uk.tzf silero_vad.onnx tinypar.tpar /data/local/tmp/tinyasr/
+adb push url-01.wav /data/local/tmp/tinyasr/wav/bench/
+./gradlew :tinyasr:connectedDebugAndroidTest
+```
+
+Two deliberate choices:
+
+- **It lives in `:tinyasr`, not `:app`.** `connectedAndroidTest` uninstalls the package under
+  test when it finishes. Run from `:app` on a phone someone actually dictates with, that wipes
+  their history and settings. This module's test APK has nothing to lose.
+- **Fixtures are pushed, not bundled.** A 38 MB model inside a test APK would slow every build
+  for a suite that runs on demand. Without the fixtures each test skips via `assumeTrue`, so a
+  plain `connectedAndroidTest` on a clean device stays green instead of going red for a missing
+  file. Check `skipped="0"` in the XML report if you need the run to mean something.
+
 ## Gotchas
 
 - **Packs are grouped by upstream**, not by us: English ships as `en-ru-uk`, Hindi as

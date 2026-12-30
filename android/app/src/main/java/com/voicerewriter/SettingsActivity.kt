@@ -297,9 +297,13 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
         dlId = id; dlProgress = 0f
         launch {
             try {
-                val bundle = ParakeetModelManager.forId(id)
-                if (bundle != null) bundle.download(context) { p -> dlProgress = p }
-                else WhisperModelManager.download(context, id) { p -> dlProgress = p }
+                val parakeet = ParakeetModelManager.forId(id)
+                val tinyasr = TinyAsrModelManager.forId(id)
+                when {
+                    parakeet != null -> parakeet.download(context) { p -> dlProgress = p }
+                    tinyasr != null -> tinyasr.download(context) { p -> dlProgress = p }
+                    else -> WhisperModelManager.download(context, id) { p -> dlProgress = p }
+                }
                 sttModel = id; dlId = null; modelsRev++; persist()
             } catch (e: Exception) {
                 dlId = null; Toast.makeText(context, e.message ?: "Download failed", Toast.LENGTH_LONG).show()
@@ -316,6 +320,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
             val freed = when (target.kind) {
                 ModelKind.STT ->
                     ParakeetModelManager.forId(target.id)?.delete(context)
+                        ?: TinyAsrModelManager.forId(target.id)?.delete(context)
                         ?: WhisperModelManager.delete(context, target.id)
                 ModelKind.LLM -> LlmModelManager.delete(context, target.id)
             }
@@ -377,7 +382,18 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                         // override. Where that lands is now the router's business: one of v3's
                         // 24 other languages resolves to the multilingual bundle, anything else
                         // to Whisper.
-                        if (!DictationLanguage.isEnglish(code) && OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel))) {
+                        val selected = OnDeviceStt.resolveModel(sttModel)
+                        // tinyasr packs are language-locked harder than Parakeet is — a session
+                        // decodes exactly one language and no pack holds both English and Hindi
+                        // — so a pack that cannot serve the new language has to be swapped here
+                        // too, or Settings would show a model the router is about to override.
+                        val stale = when {
+                            OnDeviceStt.isTinyAsr(selected) ->
+                                TinyAsrModelManager.forId(selected)?.supports(code) != true
+                            OnDeviceStt.isParakeet(selected) -> !DictationLanguage.isEnglish(code)
+                            else -> false
+                        }
+                        if (stale) {
                             sttModel = OnDeviceStt.resolveModel(context, sttModel, code)
                         }
                         pickingLanguage = false
@@ -510,6 +526,10 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                                 // languages get the multilingual one, and the rest still fall
                                 // back to Whisper.
                                 engineNote = when {
+                                    OnDeviceStt.isTinyAsr(OnDeviceStt.resolveModel(sttModel)) ->
+                                        TinyAsrModelManager.forLanguage(sttLanguage)?.let {
+                                            if (it.modelId == OnDeviceStt.resolveModel(sttModel)) null else "Uses ${it.label}"
+                                        } ?: "Uses Whisper — tinyasr has no ${DictationLanguage.label(sttLanguage)}"
                                     DictationLanguage.isEnglish(sttLanguage) -> null
                                     !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)) -> null
                                     ParakeetModelManager.MULTILINGUAL.supports(sttLanguage) ->
@@ -593,6 +613,24 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                                 "Show the text and wait, instead of typing it straight into the field",
                                 reviewBeforeInsert,
                             ) { reviewBeforeInsert = it; persist() }
+                            if (sttProvider == "local" && OnDeviceStt.isTinyAsr(OnDeviceStt.resolveModel(sttModel, sttLanguage))) {
+                                Divider()
+                                Padded {
+                                    Label("Vocab-biased decoding")
+                                    Spacer(Modifier.height(4.dp))
+                                    // Not a toggle, unlike Parakeet's: tinyasr refunds a partial
+                                    // hotword match when the phrase fails, so biasing cannot tax
+                                    // audio that does not contain it. Measured here it lowered
+                                    // word error rather than trading it for recall, which is the
+                                    // whole reason this engine is in the list.
+                                    Text(
+                                        "Always on for tinyasr. Your dictionary is fed to the recognizer itself, " +
+                                            "so names land during transcription instead of being patched afterwards.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             // supportsHotwords, not isParakeet: the shipped BPE vocab is v2's, so the
                             // multilingual bundle cannot use this path at all (see [ParakeetBundle]).
                             if (sttProvider == "local" &&
@@ -996,6 +1034,19 @@ private fun sttModelOptions(recommendedId: String): List<SttModelOption> = build
             recommendedId == ParakeetModelManager.MULTILINGUAL.modelId,
         ),
     )
+    // tinyasr packs never carry the recommended badge: [DeviceFit] does not pick them, and
+    // upstream's English WER trails the engines already here. They are listed so the two
+    // things they are actually better at — hotword biasing and Hindi — can be chosen, and so
+    // a downloaded pack can be deleted again.
+    TinyAsrModelManager.ALL.forEach { pack ->
+        add(
+            SttModelOption(
+                pack.modelId, pack.label,
+                "${pack.sizeLabel} · ${pack.languageLabel} · biases your dictionary while decoding",
+                false,
+            ),
+        )
+    }
     WhisperModelManager.MODELS.forEach {
         add(SttModelOption(it.id, it.label, it.sizeLabel, it.id == recommendedId))
     }

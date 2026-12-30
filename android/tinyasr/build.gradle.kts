@@ -17,6 +17,10 @@ android {
 
     defaultConfig {
         minSdk = 24
+        // Instrumented tests here exercise the JNI boundary on real hardware. They live in
+        // this module rather than :app on purpose: connectedAndroidTest uninstalls the
+        // package under test, which for :app would wipe real dictation history.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Matches the app's abiFilters; the .so is built for arm64 only.
             abiFilters += "arm64-v8a"
@@ -36,4 +40,7 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

@@ -34,6 +34,13 @@ class TinyAsrPack internal constructor(
     private val minInflatedBytes: Long,
 ) {
 
+    /**
+     * "English, Russian, Ukrainian" — the pack's real coverage, spelled out. Packs are named
+     * after one language in Settings but carry three, and someone who dictates Marathi would
+     * never find it behind a row labelled only "Hindi".
+     */
+    val languageLabel: String get() = languages.joinToString(", ") { DictationLanguage.label(it) }
+
     fun modelDir(context: Context): File =
         File(File(context.filesDir, "models"), dirName).apply { mkdirs() }
 

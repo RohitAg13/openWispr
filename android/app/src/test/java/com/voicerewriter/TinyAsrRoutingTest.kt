@@ -93,4 +93,18 @@ class TinyAsrRoutingTest {
             )
         }
     }
+
+    @Test fun `each pack spells out every language it covers for the settings row`() {
+        // The row is labelled after one language but the pack carries three, so the meta line
+        // is the only place a Marathi or Ukrainian speaker can discover their language is here.
+        assertEquals("English, Russian, Ukrainian", TinyAsrModelManager.ENGLISH.languageLabel)
+        assertEquals("Hindi, Marathi, Urdu", TinyAsrModelManager.HINDI.languageLabel)
+        for (pack in TinyAsrModelManager.ALL) {
+            assertEquals(
+                "${pack.modelId} lost a language between its code set and its label",
+                pack.languages.size,
+                pack.languageLabel.split(", ").size,
+            )
+        }
+    }
 }
