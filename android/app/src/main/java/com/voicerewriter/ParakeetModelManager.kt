@@ -196,7 +196,11 @@ object ParakeetModelManager {
     /** v2: English only, and the best English we can run on-device. The default. */
     val ENGLISH = ParakeetBundle(
         modelId = "parakeet",
-        label = "Parakeet (fastest + most accurate)",
+        // Bare engine name. It used to be "Parakeet (fastest + most accurate)", which claimed
+        // two superlatives at once and is interpolated into the device-recommendation line and
+        // into "<label> not downloaded" errors. The picker says what it is good at; the label
+        // only has to name it.
+        label = "Parakeet",
         sizeLabel = "~631MB",
         repo = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         dirName = "parakeet",
@@ -207,7 +211,7 @@ object ParakeetModelManager {
     /** v3: 25 European languages, auto-detected from the audio. */
     val MULTILINGUAL = ParakeetBundle(
         modelId = "parakeet-ml",
-        label = "Parakeet multilingual (25 European languages)",
+        label = "Parakeet multilingual",
         sizeLabel = "~631MB",
         repo = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         dirName = "parakeet-v3",

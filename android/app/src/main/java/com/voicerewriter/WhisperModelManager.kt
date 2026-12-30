@@ -28,6 +28,14 @@ object WhisperModelManager {
         val url: String,
         val sizeLabel: String,
         /**
+         * What distinguishes this model in the picker, without the size. Kept apart from
+         * [sizeLabel] because the delete dialog interpolates the size into "This frees ___ on
+         * this device" — the Hinglish entry used to carry its description inside sizeLabel,
+         * which made that sentence read "This frees 57MB · for mixed Hindi-English speech on
+         * this device."
+         */
+        val note: String = "",
+        /**
          * The language whisper.cpp must decode with, for a fine-tune that maps speech in one
          * language onto *another script*. Null for the stock multilingual builds, which decode
          * in whatever language the user picked.
@@ -59,9 +67,17 @@ object WhisperModelManager {
     const val HINGLISH_MODEL = "hinglish"
 
     val MODELS = listOf(
-        WhisperModel("tiny", "Tiny (fastest)", "ggml-tiny.bin", hf("ggml-tiny.bin"), "~75MB"),
-        WhisperModel("base", "Base (balanced)", "ggml-base.bin", hf("ggml-base.bin"), "~142MB"),
-        WhisperModel("small", "Small (most accurate)", "ggml-small.bin", hf("ggml-small.bin"), "~488MB"),
+        // Named for the engine, not for a size that means nothing on its own: "Base" told a
+        // user nothing, and "Tiny (fastest)" / "Small (most accurate)" each claimed a
+        // superlative that a 38MB tinyasr pack and a 631MB Parakeet bundle now contest. What
+        // actually distinguishes every one of these from the other engines is language
+        // coverage, so that is what the note says.
+        WhisperModel("tiny", "Whisper tiny", "ggml-tiny.bin", hf("ggml-tiny.bin"), "~75MB",
+            note = "99 languages · least accurate"),
+        WhisperModel("base", "Whisper base", "ggml-base.bin", hf("ggml-base.bin"), "~142MB",
+            note = "99 languages"),
+        WhisperModel("small", "Whisper small", "ggml-small.bin", hf("ggml-small.bin"), "~488MB",
+            note = "99 languages · best Whisper accuracy"),
         // Oriserve/Whisper-Hindi2Hinglish-Swift (Apache 2.0), a whisper-base fine-tune that
         // transcribes Hindi and code-switched Hindi-English straight into Roman script:
         // "Kal office mein meeting thi", not "कल ऑफिस में मीटिंग थी". Our own ggml conversion
@@ -84,7 +100,8 @@ object WhisperModelManager {
             // "techno pattern", "and four minutes" for "in 4 minutes") and better on Indian
             // words inside English ("masaala tea" where stock gave "Masalaati"). It is a model
             // for mixed speech, not a general upgrade, and the picker should not imply otherwise.
-            sizeLabel = "~57MB · for mixed Hindi-English speech",
+            sizeLabel = "~57MB",
+            note = "mixed Hindi-English, written in Roman script",
             decodeLanguage = "en",
         ),
     )
