@@ -102,14 +102,14 @@ object LocalTinyAsrStt {
         val h = acquire(context, pack)
         val tLoaded = System.nanoTime()
         val text = withContext(Dispatchers.Default) {
-            h.transcribe(samples = samples, language = language, phrases = phrases)
+            h.transcribe(samples = samples, language = pack.decodeLanguage(language), phrases = phrases)
         }
         val tDone = System.nanoTime()
         Log.i(
             TAG,
             "audio=${"%.1f".format(seconds)}s load=${(tLoaded - t0) / 1_000_000}ms " +
                 "infer=${(tDone - tLoaded) / 1_000_000}ms threads=${WhisperCpuConfig.preferredThreadCount} " +
-                "model=${pack.modelId} lang=$language phrases=${phrases.size}",
+                "model=${pack.modelId} lang=${pack.decodeLanguage(language)} phrases=${phrases.size}",
         )
         return text.trim()
     }

@@ -2,7 +2,13 @@ package com.voicerewriter
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.zip.GZIPInputStream
@@ -30,6 +36,12 @@ class TinyAsrPack internal constructor(
     private val dirName: String,
     /** Dictation languages this pack can transcribe. Anything else must route elsewhere. */
     val languages: Set<String>,
+    /**
+     * Script-locked decoding modes the pack also exposes, e.g. `hi-Deva`. Kept separate from
+     * [languages] because these are never values of [Settings.sttLanguage] — they are only
+     * ever something [decodeLanguage] asks the recognizer for.
+     */
+    private val scriptedLanguages: Set<String> = emptySet(),
     /** Rough uncompressed size, used only to sanity-check a finished download. */
     private val minInflatedBytes: Long,
 ) {
@@ -48,6 +60,34 @@ class TinyAsrPack internal constructor(
     fun asrFile(context: Context): File = File(modelDir(context), "model.tzf")
 
     fun supports(language: String): Boolean = DictationLanguage.normalize(language) in languages
+
+    /**
+     * The code to hand the recognizer for a dictation [language].
+     *
+     * The Hindi pack does not expose three languages but five:
+     * `[hi, hi-Deva, mr, mr-Deva, ur]`. The bare code and the `-Deva` code are different
+     * decoding modes, not aliases, and the difference is visible in the output:
+     *
+     * | mode      | "मुझे यह project कल तक पूरा करना है"                      |
+     * |-----------|----------------------------------------------------------|
+     * | `hi`      | मुझे यह **project** कल तक पूरा करना है.   (code-switching) |
+     * | `hi-Deva` | मुझे यह **प्रोजेक्ट** कल तक पूरा करना है। (script-locked)  |
+     *
+     * We ask for the script-locked mode. Someone who set their language to Hindi asked for
+     * Hindi, Whisper has always answered in Devanagari, and on real Hindi audio `hi-Deva`
+     * scored 0.000 WER against pure-Devanagari references where `hi` scored 0.148 — all of it
+     * loanword script rather than misheard words. It also emits the danda (।) rather than a
+     * full stop.
+     *
+     * The code-switching mode is genuinely interesting and is the closest thing we have to the
+     * Hinglish behaviour `scratch/spec-hinglish-finetune.md` is chasing, but shipping it as
+     * plain "Hindi" would surprise, so it stays a separate decision rather than a side effect.
+     */
+    fun decodeLanguage(language: String): String {
+        val code = DictationLanguage.normalize(language)
+        val scripted = "$code-${TinyAsrModelManager.DEFAULT_SCRIPTS[code] ?: return code}"
+        return if (scripted in scriptedLanguages) scripted else code
+    }
 
     fun isReady(context: Context): Boolean =
         asrFile(context).length() > minInflatedBytes &&
@@ -86,7 +126,41 @@ class TinyAsrPack internal constructor(
 
     /** Delete this pack's recognizer. Shared VAD/para files are left for the other packs. */
     suspend fun delete(context: Context): Long = withContext(Dispatchers.IO) {
-        ModelDownloader.deleteWithSidecars(asrFile(context))
+        ModelDownloader.deleteWithSidecars(asrFile(context)).also {
+            if (_downloadState.value == "done") _downloadState.value = "idle"
+        }
+    }
+
+    // --- Lifecycle-independent download, mirroring [ParakeetBundle] ---
+    // Onboarding can hand a device this pack (see [DeviceFit]), and onboarding finishes by
+    // closing its Activity, which cancels anything scoped to that composition. So the download
+    // lives on the pack and any screen merely observes it.
+
+    private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _downloadState = MutableStateFlow("idle") // "idle" | "downloading" | "done" | "error"
+    val downloadState: StateFlow<String> = _downloadState.asStateFlow()
+    private val _downloadProgress = MutableStateFlow(0f)
+    val downloadProgress: StateFlow<Float> = _downloadProgress.asStateFlow()
+    private val _downloadError = MutableStateFlow<String?>(null)
+    val downloadError: StateFlow<String?> = _downloadError.asStateFlow()
+
+    /** Idempotent: no-ops if already downloaded or a download is already in flight. */
+    fun ensureDownloading(context: Context) {
+        if (_downloadState.value == "downloading") return
+        val appContext = context.applicationContext
+        if (isReady(appContext)) { _downloadState.value = "done"; return }
+        _downloadState.value = "downloading"; _downloadProgress.value = 0f; _downloadError.value = null
+        managerScope.launch {
+            try {
+                download(appContext) { p -> _downloadProgress.value = p }
+                _downloadState.value = "done"
+            } catch (t: Throwable) {
+                Log.w("TinyAsrModels", "download failed for $modelId", t)
+                _downloadError.value = t.message ?: "Download failed"
+                _downloadState.value = "error"
+            }
+        }
     }
 }
 
@@ -178,14 +252,60 @@ object TinyAsrModelManager {
     val HINDI = TinyAsrPack(
         modelId = "tinyasr-hi",
         label = "tinyasr Hindi",
-        sizeLabel = "~36 MB",
+        sizeLabel = "~43 MB",
         packFile = "hi-mr-ur.tzf.gz",
         dirName = "tinyasr-hi-mr-ur",
         languages = setOf("hi", "mr", "ur"),
+        // Verified against the loaded pack on a Pixel 7, which reports
+        // langs=["hi", "hi-Deva", "mr", "mr-Deva", "ur"]. Urdu has no scripted variant.
+        scriptedLanguages = setOf("hi-Deva", "mr-Deva"),
         minInflatedBytes = 30L * 1024 * 1024,
     )
 
     val ALL = listOf(ENGLISH, HINDI)
+
+    /**
+     * Languages where tinyasr is the *default*, not merely available.
+     *
+     * Deliberately not every language the packs cover. Measured head-to-head on the 22-clip
+     * Tier-1 set, same scorer, same audio:
+     *
+     * | engine                  | size   | WER   | entity recall |
+     * |-------------------------|--------|-------|---------------|
+     * | whisper tiny.en         | ~75MB  | 0.279 | 27%           |
+     * | whisper base.en         | ~142MB | 0.167 | 44%           |
+     * | tinyasr, no bias        | ~38MB  | 0.197 | 33%           |
+     * | tinyasr + 11-noun seed  | ~38MB  | 0.167 | 38%           |
+     * | Parakeet v2             | ~631MB | 0.197 | 50%           |
+     * | Parakeet v2 + hotwords  | ~631MB | 0.202 | 50%           |
+     *
+     * So for **English** tinyasr is not a clear upgrade: unbiased it ties Parakeet on WER and
+     * loses on names, and a fresh install has an empty lexicon, so unbiased is the number that
+     * applies. English stays on Parakeet (and on whisper base at the compact tier) and is
+     * chosen explicitly by anyone who wants the biasing.
+     *
+     * For **Hindi, Marathi and Urdu** there is nothing to lose to: Parakeet has no pack for
+     * them at all, so today they fall all the way back to Whisper, which upstream's FLEURS
+     * figures beat by roughly 2.5x (10.4 against 26.1) at a quarter of the download. That is
+     * the default worth flipping.
+     *
+     * **Russian and Ukrainian** are left on Parakeet v3 only because this bench set is English
+     * and nothing here measures them; they are the obvious next thing to test, not a judgement.
+     */
+    val DEFAULT_LANGUAGES: Set<String> = setOf("hi", "mr", "ur")
+
+    /**
+     * Script to request per language, where the pack offers a choice. See
+     * [TinyAsrPack.decodeLanguage] for why script-locked wins over code-switching.
+     */
+    internal val DEFAULT_SCRIPTS: Map<String, String> = mapOf("hi" to "Deva", "mr" to "Deva")
+
+    /**
+     * The pack that should serve [language] without the user having chosen it, or null when
+     * tinyasr is merely *available* for that language rather than the best thing we have.
+     */
+    fun defaultFor(language: String): TinyAsrPack? =
+        if (DictationLanguage.normalize(language) in DEFAULT_LANGUAGES) forLanguage(language) else null
 
     fun forId(modelId: String): TinyAsrPack? = ALL.firstOrNull { it.modelId == modelId }
 
@@ -194,4 +314,21 @@ object TinyAsrModelManager {
 
     fun isReady(context: Context, modelId: String): Boolean =
         forId(modelId)?.isReady(context) ?: false
+
+    /**
+     * Every file name tinyasr owns under `filesDir/models/`, so [ModelDownloader.sweepOrphans]
+     * can tell an in-flight tinyasr download from a retired model's litter.
+     *
+     * Both the inflated name and the `.gz` it arrives as have to be here. The sweep works on
+     * base names with a sidecar suffix stripped, and tinyasr produces two kinds: `model.tzf.gz
+     * .part` while downloading, and `model.tzf.part` while inflating. Miss either and the sweep
+     * deletes a file that is being written — the download loses its resume point, or the
+     * inflate loses its output mid-copy.
+     */
+    fun managedFiles(): List<String> = buildList {
+        for (name in listOf("model.tzf", "silero_vad.onnx", "tinypar.tpar")) {
+            add(name)
+            add("$name.gz")
+        }
+    }
 }

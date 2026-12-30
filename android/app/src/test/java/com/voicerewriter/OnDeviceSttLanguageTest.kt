@@ -31,7 +31,30 @@ class OnDeviceSttLanguageTest {
     @Test fun `hindi routes off parakeet, because no parakeet bundle has hindi`() {
         val id = OnDeviceStt.resolveModel(parakeet, "hi")
         assertTrue("must not stay on a European-language engine", !OnDeviceStt.isParakeet(id))
-        assertTrue(WhisperModelManager.MODELS.any { it.id == id })
+        // It used to land on Whisper. tinyasr is the default for Hindi now — the one engine
+        // here that was actually trained on it rather than merely able to emit it.
+        assertEquals(TinyAsrModelManager.HINDI.modelId, id)
+    }
+
+    @Test fun `marathi and urdu follow hindi onto the same pack`() {
+        for (lang in TinyAsrModelManager.DEFAULT_LANGUAGES) {
+            assertEquals(
+                "$lang should default to tinyasr",
+                TinyAsrModelManager.HINDI.modelId,
+                OnDeviceStt.resolveModel(parakeet, lang),
+            )
+        }
+    }
+
+    @Test fun `languages tinyasr merely supports keep the engine they already had`() {
+        // en/ru/uk are inside a tinyasr pack but are NOT defaults: Parakeet already serves them
+        // and nothing measured here says tinyasr is better. Pinned so widening
+        // DEFAULT_LANGUAGES stays a deliberate, reviewed edit rather than a side effect of
+        // adding a pack.
+        for (lang in listOf("en", "ru", "uk")) {
+            val id = OnDeviceStt.resolveModel(parakeet, lang)
+            assertTrue("$lang should still be a Parakeet bundle, got $id", OnDeviceStt.isParakeet(id))
+        }
     }
 
     @Test fun `a whisper model is left alone in any language`() {

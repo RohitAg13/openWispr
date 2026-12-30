@@ -41,7 +41,10 @@ class DeviceFitTest {
     fun `a 3GB phone gets the smallest pair`() {
         val p = plan(2.8)
         assertEquals(DeviceFit.Tier.MINIMAL, p.tier)
-        assertEquals("tiny", p.sttModel)
+        // tinyasr, not whisper tiny: smaller *and* measurably better (WER 0.197 vs 0.279 on
+        // the Tier-1 set), which is the only reason to move a shipped default.
+        assertEquals(TinyAsrModelManager.ENGLISH.modelId, p.sttModel)
+        assertTrue("the smallest plan must stay the smallest", p.downloadMb < plan(4.0).downloadMb)
     }
 
     @Test

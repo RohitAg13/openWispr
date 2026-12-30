@@ -34,6 +34,7 @@ class TinyAsrJniTest {
 
     private val dir = File("/data/local/tmp/tinyasr")
     private val asr = File(dir, "en-ru-uk.tzf")
+    private val hindiAsr = File(dir, "hi-mr-ur.tzf")
     private val vad = File(dir, "silero_vad.onnx")
     private val para = File(dir, "tinypar.tpar")
 
@@ -84,6 +85,11 @@ class TinyAsrJniTest {
     }
 
     private fun bench(name: String) = File(dir, "wav/bench/$name.wav")
+
+    private fun openHindi(): TinyAsr.Handle {
+        assumeTrue("hindi fixtures not pushed", hindiAsr.isFile && vad.isFile)
+        return TinyAsr.load(hindiAsr, vad, para.takeIf { it.isFile })
+    }
 
     @Test
     fun loads_and_reports_the_packs_languages() {
@@ -140,6 +146,41 @@ class TinyAsrJniTest {
         val pcm = readWav(wav)
         val many = (1..TinyAsr.MAX_PHRASES * 3).map { "Phrase$it" }
         open().use { h -> assertTrue(h.transcribe(pcm, "en", many).isNotBlank()) }
+    }
+
+    /**
+     * The Hindi pack exposes five codes, not three: `hi` and `hi-Deva` are separate decoding
+     * modes. Pinned because the app picks `-Deva` deliberately
+     * (`TinyAsrPack.decodeLanguage`), and if upstream ever stopped shipping the scripted mode
+     * that choice would become a load failure on a language we made the *default* for.
+     */
+    @Test
+    fun the_hindi_pack_still_offers_script_locked_modes() {
+        openHindi().use { h ->
+            val langs = h.languages()
+            assertEquals(listOf("hi", "hi-Deva", "mr", "mr-Deva", "ur"), langs)
+        }
+    }
+
+    /**
+     * Devanagari survives the JNI string boundary. A UTF-8/UTF-16 mistake in the shim would
+     * not show up on English at all, so English passing proves nothing here.
+     */
+    @Test
+    fun devanagari_round_trips_through_jni() {
+        val wav = File(dir, "wav/hi/s1.wav")
+        assumeTrue("missing ${wav.absolutePath}", wav.isFile && hindiAsr.isFile)
+        val pcm = readWav(wav)
+        openHindi().use { h ->
+            val text = h.transcribe(pcm, "hi-Deva")
+            assertTrue("expected speech, got '$text'", text.isNotBlank())
+            assertTrue(
+                "expected Devanagari, got '$text'",
+                text.any { it.code in 0x0900..0x097F },
+            )
+            // The danda, not a full stop: evidence the scripted mode is really what ran.
+            assertTrue("expected Hindi sentence punctuation in '$text'", text.contains('\u0964'))
+        }
     }
 
     /** A language the pack does not hold is an error from the library, not a wrong decode. */

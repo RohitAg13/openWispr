@@ -166,10 +166,22 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
     // one completes. This screen just observes and, below, kicks them off. Which speech
     // manager it observes follows [fit]: Parakeet on a phone that can run it, Whisper
     // otherwise.
+    // Three possible owners now, so the observed flows are picked once here rather than at
+    // each use site: a Parakeet bundle, a tinyasr pack, or the Whisper manager.
     val sttBundle = fit.parakeetBundle
-    val sttState = sttBundle?.downloadState ?: WhisperModelManager.downloadState
-    val sttProgress = sttBundle?.downloadProgress ?: WhisperModelManager.downloadProgress
-    val sttError = sttBundle?.downloadError ?: WhisperModelManager.downloadError
+    val sttPack = fit.tinyAsrPack
+    val sttState = sttBundle?.downloadState ?: sttPack?.downloadState ?: WhisperModelManager.downloadState
+    val sttProgress = sttBundle?.downloadProgress ?: sttPack?.downloadProgress ?: WhisperModelManager.downloadProgress
+    val sttError = sttBundle?.downloadError ?: sttPack?.downloadError ?: WhisperModelManager.downloadError
+    // One place that starts the right download, so the initial kick and the retry button
+    // cannot drift apart.
+    val startStt = {
+        when {
+            sttBundle != null -> sttBundle.ensureDownloading(ctx)
+            sttPack != null -> sttPack.ensureDownloading(ctx)
+            else -> WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
+        }
+    }
     val dl by sttState.collectAsState()
     val dlPct by sttProgress.collectAsState()
     val dlError by sttError.collectAsState()
@@ -290,10 +302,7 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
     // Downloads start the moment onboarding opens — no "download" tap needed. Speech goes
     // first and alone: it's the only model the first dictation needs, and making it share
     // bandwidth with the polish model just pushes back the moment the user can actually talk.
-    LaunchedEffect(Unit) {
-        if (sttBundle != null) sttBundle.ensureDownloading(ctx)
-        else WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
-    }
+    LaunchedEffect(Unit) { startStt() }
     LaunchedEffect(dl) {
         if (dl == "done") persistStt()
         // Failed speech shouldn't strand polish — start it either way, just not first.
@@ -328,10 +337,7 @@ private fun OnboardingScreen(onLaunchDictation: () -> Unit, onGoHome: () -> Unit
                     0 -> WelcomeStep(onNext = { next() })
                     1 -> PrivacyStep(
                         dl = dl, dlPct = dlPct, dlError = dlError, fitNote = fitNote,
-                        onRetry = {
-                            if (sttBundle != null) sttBundle.ensureDownloading(ctx)
-                            else WhisperModelManager.ensureDownloading(ctx, fit.sttModel)
-                        },
+                        onRetry = { startStt() },
                         onNext = { next() },
                     )
                     2 -> MicStep(

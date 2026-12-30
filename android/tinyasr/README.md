@@ -68,9 +68,10 @@ it before Gradle — see the "Build tinyasr JNI shim" step in `ci.yml` and `rele
 exercised by `tinyasr/src/androidTest/.../TinyAsrJniTest.kt`, on a real device:
 
 ```
-adb shell mkdir -p /data/local/tmp/tinyasr/wav/bench
-adb push en-ru-uk.tzf silero_vad.onnx tinypar.tpar /data/local/tmp/tinyasr/
+adb shell mkdir -p /data/local/tmp/tinyasr/wav/bench /data/local/tmp/tinyasr/wav/hi
+adb push en-ru-uk.tzf hi-mr-ur.tzf silero_vad.onnx tinypar.tpar /data/local/tmp/tinyasr/
 adb push url-01.wav /data/local/tmp/tinyasr/wav/bench/
+adb push s1.wav /data/local/tmp/tinyasr/wav/hi/
 ./gradlew :tinyasr:connectedDebugAndroidTest
 ```
 
@@ -83,6 +84,25 @@ Two deliberate choices:
   for a suite that runs on demand. Without the fixtures each test skips via `assumeTrue`, so a
   plain `connectedAndroidTest` on a clean device stays green instead of going red for a missing
   file. Check `skipped="0"` in the XML report if you need the run to mean something.
+
+## Script-locked vs code-switching decoding
+
+The Hindi pack reports five languages, not three: `["hi", "hi-Deva", "mr", "mr-Deva", "ur"]`.
+The bare code and the `-Deva` code are different decoding modes, and the difference shows up in
+the output:
+
+| mode      | same audio                                                 |
+|-----------|------------------------------------------------------------|
+| `hi`      | मुझे यह **project** कल तक पूरा करना है.   (English kept in Latin) |
+| `hi-Deva` | मुझे यह **प्रोजेक्ट** कल तक पूरा करना है। (everything Devanagari)  |
+
+`TinyAsrPack.decodeLanguage` asks for the scripted mode. On real Hindi audio it scored 0.000
+WER against pure-Devanagari references where `hi` scored 0.148 — all of that difference being
+loanword script, not misheard words — and it emits the danda (।) rather than a full stop.
+
+The code-switching mode is the closest thing in the tree to what
+`scratch/spec-hinglish-finetune.md` is chasing. It is not wired up, on purpose: shipping it
+under the label "Hindi" would surprise.
 
 ## Gotchas
 

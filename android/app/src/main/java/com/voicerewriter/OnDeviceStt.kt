@@ -27,7 +27,12 @@ object OnDeviceStt {
      *  - **One of v3's other 24 languages** -> [ParakeetModelManager.MULTILINGUAL] (v3). This is
      *    new: these languages used to fall all the way back to Whisper, which is markedly worse
      *    on them than v3 is.
-     *  - **Anything else** (Hindi, Arabic, Japanese, Chinese, ...) -> Whisper, whose ggml builds
+     *  - **A language tinyasr is the default for** (Hindi, Marathi, Urdu) ->
+     *    [TinyAsrModelManager]. These used to fall all the way back to Whisper, which is the
+     *    worst option we have on them; see [TinyAsrModelManager.DEFAULT_LANGUAGES] for the
+     *    numbers. An explicit Whisper choice still wins over this — it is a default, not a
+     *    seizure.
+     *  - **Anything else** (Arabic, Japanese, Chinese, ...) -> Whisper, whose ggml builds
      *    are multilingual. No amount of settings will give a Parakeet bundle a language it was
      *    never trained on, and silently decoding Hindi with a European-language transducer would
      *    produce confident nonsense.
@@ -55,8 +60,13 @@ object OnDeviceStt {
             TinyAsrModelManager.forLanguage(language)?.let { return it.modelId }
             return ParakeetModelManager.forLanguage(language)?.modelId ?: WhisperModelManager.DEFAULT_MODEL
         }
-        // An explicit Whisper choice is left alone: whisper.cpp handles every language itself.
+        // An explicit Whisper choice is left alone: whisper.cpp handles every language itself,
+        // and someone who picked a Whisper size for Hindi chose it. Only the *default* moves.
         if (!isParakeet(id)) return id
+        // Parakeet cannot serve Hindi/Marathi/Urdu at all, so the question here is only what
+        // the fallback should be. tinyasr beats Whisper on them by a wide margin at a quarter
+        // of the download, so it is the fallback now.
+        TinyAsrModelManager.defaultFor(language)?.let { return it.modelId }
         return ParakeetModelManager.forLanguage(language)?.modelId ?: WhisperModelManager.DEFAULT_MODEL
     }
 
@@ -90,6 +100,21 @@ object OnDeviceStt {
                 ?: ParakeetModelManager.forId(id)?.isReady(context)
                 ?: WhisperModelManager.isReady(context, id)
         }
+
+    /**
+     * Is *this exact* model on disk, ignoring language routing.
+     *
+     * Distinct from [isReady], which answers "can this user dictate right now" and therefore
+     * resolves the stored id through the language first. The Settings list needs the literal
+     * question instead: with Hindi selected, `resolveModel("tinyasr-hi", ...)` is the Hindi
+     * pack but `resolveModel("tinyasr-en", ...)` is *also* the Hindi pack, so asking the
+     * routed question would have drawn both rows with the same download state and offered to
+     * delete whichever one the router preferred.
+     */
+    fun isDownloaded(context: Context, modelId: String): Boolean =
+        TinyAsrModelManager.forId(modelId)?.isReady(context)
+            ?: ParakeetModelManager.forId(modelId)?.isReady(context)
+            ?: WhisperModelManager.isReady(context, modelId)
 
     /**
      * The Parakeet bundle this user's settings would actually run, or null if they resolve to

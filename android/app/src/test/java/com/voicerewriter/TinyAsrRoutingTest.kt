@@ -94,6 +94,54 @@ class TinyAsrRoutingTest {
         }
     }
 
+    @Test fun `hindi and marathi are decoded script-locked, urdu as-is`() {
+        // The pack exposes hi and hi-Deva as different decoding modes, not aliases: hi keeps
+        // English loanwords in Latin, hi-Deva renders everything in Devanagari. Someone who
+        // chose "Hindi" gets Hindi script, which is also what Whisper always answered with.
+        assertEquals("hi-Deva", TinyAsrModelManager.HINDI.decodeLanguage("hi"))
+        assertEquals("mr-Deva", TinyAsrModelManager.HINDI.decodeLanguage("mr"))
+        // Urdu has no scripted variant in the pack, so asking for one would be a load error.
+        assertEquals("ur", TinyAsrModelManager.HINDI.decodeLanguage("ur"))
+    }
+
+    @Test fun `a pack never invents a scripted variant it does not have`() {
+        // English, Russian and Ukrainian have no -Deva mode. If DEFAULT_SCRIPTS ever grows an
+        // entry for one of them, decodeLanguage must still hand the recognizer a code the pack
+        // actually exposes rather than one that fails to load.
+        for (lang in TinyAsrModelManager.ENGLISH.languages) {
+            val decoded = TinyAsrModelManager.ENGLISH.decodeLanguage(lang)
+            assertTrue(
+                "English pack decoded '$lang' as '$decoded', which it does not expose",
+                decoded == lang || decoded in setOf("en", "ru", "uk"),
+            )
+        }
+    }
+
+    @Test fun `the orphan sweep knows every name a tinyasr download writes`() {
+        // sweepOrphans deletes <base><sidecar> when <base> is not a file the app offers, so a
+        // missing name here means it deletes a file mid-write: the download loses its resume
+        // point, or the inflate loses its output. Both base names exist because a pack arrives
+        // as model.tzf.gz and is inflated to model.tzf, and each gets its own .part.
+        val managed = TinyAsrModelManager.managedFiles()
+        for (name in listOf("model.tzf", "model.tzf.gz", "silero_vad.onnx", "silero_vad.onnx.gz")) {
+            assertTrue("$name must survive the orphan sweep", name in managed)
+        }
+    }
+
+    @Test fun `a download state question about one pack is not answered about another`() {
+        // isReady routes through the language, so with Hindi selected it answers about the
+        // Hindi pack whichever pack you name. The Settings list needs the literal question or
+        // it draws both rows identically and offers to delete the wrong one.
+        assertEquals(
+            TinyAsrModelManager.HINDI.modelId,
+            OnDeviceStt.resolveModel(TinyAsrModelManager.ENGLISH.modelId, "hi"),
+        )
+        assertEquals(
+            TinyAsrModelManager.ENGLISH.modelId,
+            OnDeviceStt.resolveModel(TinyAsrModelManager.HINDI.modelId, "en"),
+        )
+    }
+
     @Test fun `each pack spells out every language it covers for the settings row`() {
         // The row is labelled after one language but the pack carries three, so the meta line
         // is the only place a Marathi or Ukrainian speaker can discover their language is here.

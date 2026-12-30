@@ -230,6 +230,7 @@ object ModelDownloader {
         if (!root.isDirectory) return
         val known = buildSet {
             addAll(ParakeetModelManager.bundleFiles())
+            addAll(TinyAsrModelManager.managedFiles())
             LlmModelManager.MODELS.forEach { add(it.fileName) }
             WhisperModelManager.MODELS.forEach { add(it.fileName) }
         }

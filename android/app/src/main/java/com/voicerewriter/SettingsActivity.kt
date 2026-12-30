@@ -283,7 +283,7 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
     fun sttModelState(id: String): String = when {
         sttModel == id -> "active"
         dlId == id -> "downloading"
-        OnDeviceStt.isReady(context, id, sttLanguage) -> "downloaded"
+        OnDeviceStt.isDownloaded(context, id) -> "downloaded"
         else -> "idle"
     }
     fun llmModelState(id: String): String = when {
@@ -525,18 +525,12 @@ private fun SettingsScreen(repo: SettingsRepository, launch: (suspend () -> Unit
                                 // now, not two: English stays on the English bundle, 24 more
                                 // languages get the multilingual one, and the rest still fall
                                 // back to Whisper.
-                                engineNote = when {
-                                    OnDeviceStt.isTinyAsr(OnDeviceStt.resolveModel(sttModel)) ->
-                                        TinyAsrModelManager.forLanguage(sttLanguage)?.let {
-                                            if (it.modelId == OnDeviceStt.resolveModel(sttModel)) null else "Uses ${it.label}"
-                                        } ?: "Uses Whisper — tinyasr has no ${DictationLanguage.label(sttLanguage)}"
-                                    DictationLanguage.isEnglish(sttLanguage) -> null
-                                    !OnDeviceStt.isParakeet(OnDeviceStt.resolveModel(sttModel)) -> null
-                                    ParakeetModelManager.MULTILINGUAL.supports(sttLanguage) ->
-                                        "Uses Parakeet multilingual"
-                                    else ->
-                                        "Uses Whisper — Parakeet has no ${DictationLanguage.label(sttLanguage)}"
-                                },
+                                // Ask the router what will actually run rather than reasoning
+                                // about it here. The old version inferred the engine from the
+                                // stored id and the language, and went stale the moment Hindi
+                                // stopped falling back to Whisper — it kept promising Whisper
+                                // for a dictation that now runs on tinyasr.
+                                engineNote = engineNoteFor(sttModel, sttLanguage),
                             ) { pickingLanguage = true }
                         }
                     }
@@ -1008,6 +1002,26 @@ private fun DeleteModelDialog(target: DeletableModel, onConfirm: () -> Unit, onD
 }
 
 /* ------------------------ model option tables ------------------------ */
+
+/**
+ * One line naming the engine a language actually implies, or null when the selected model is
+ * already the one that will run and there is nothing to warn about.
+ *
+ * Derived from [OnDeviceStt.resolveModel] rather than re-deriving the routing rules, so this
+ * cannot disagree with the engine that really starts.
+ */
+internal fun engineNoteFor(sttModel: String, language: String): String? {
+    val selected = OnDeviceStt.resolveModel(sttModel)
+    val routed = OnDeviceStt.resolveModel(sttModel, language)
+    if (routed == selected) return null
+    TinyAsrModelManager.forId(routed)?.let { return "Uses ${it.label}" }
+    ParakeetModelManager.forId(routed)?.let {
+        return if (it == ParakeetModelManager.MULTILINGUAL) "Uses Parakeet multilingual" else null
+    }
+    // Whisper is the last resort, and the only case worth phrasing as a shortfall.
+    val lacking = if (OnDeviceStt.isTinyAsr(selected)) "tinyasr" else "Parakeet"
+    return "Uses Whisper — $lacking has no ${DictationLanguage.label(language)}"
+}
 
 private data class SttModelOption(val id: String, val name: String, val meta: String, val recommended: Boolean)
 

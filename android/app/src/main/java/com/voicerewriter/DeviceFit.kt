@@ -19,8 +19,8 @@ import android.util.Log
  * restarted twice, uninstall. See research/11-yaps.md.)
  *
  * So: read total RAM and free storage first, then choose. Every tier is a real, shipped model
- * pair from [ParakeetModelManager]/[WhisperModelManager]/[LlmModelManager] — a smaller tier is
- * a smaller model, never a broken or cloud-backed one, and never a dead end.
+ * pair from [ParakeetModelManager]/[TinyAsrModelManager]/[WhisperModelManager]/[LlmModelManager]
+ * — a smaller tier is a smaller model, never a broken or cloud-backed one, and never a dead end.
  *
  * This is a *starting* choice, not a lock. Settings still offers every engine and model to
  * anyone who wants to override it in either direction.
@@ -47,7 +47,15 @@ object DeviceFit {
         /** Whisper base + Gemma 3 270M. Roughly a quarter of the weights, still fully on-device. */
         COMPACT,
 
-        /** Whisper tiny + Gemma 3 270M. The floor: ~316MB total, runs on a 3GB phone. */
+        /**
+         * tinyasr + Gemma 3 270M. The floor: ~279MB total, runs on a 3GB phone.
+         *
+         * Was Whisper tiny. tinyasr replaces it because it is better and smaller at once —
+         * measured on the Tier-1 set, WER 0.197 against tiny.en's 0.279, from a 38MB pack
+         * instead of 75MB. It also emits its own punctuation and capitalization, which matters
+         * most exactly here: this tier pairs with the 270M cleanup model, the one least able
+         * to repair a flat lowercase transcript.
+         */
         MINIMAL,
     }
 
@@ -73,6 +81,9 @@ object DeviceFit {
 
         /** The Parakeet bundle [sttModel] names, or null when the plan is a Whisper one. */
         val parakeetBundle: ParakeetBundle? get() = ParakeetModelManager.forId(sttModel)
+
+        /** The tinyasr pack [sttModel] names, or null when the plan is not a tinyasr one. */
+        val tinyAsrPack: TinyAsrPack? get() = TinyAsrModelManager.forId(sttModel)
 
         /** Total weight bytes this plan will pull, for the storage check and for copy. */
         val downloadMb: Long
@@ -179,9 +190,12 @@ object DeviceFit {
                 "on-device — a little less accurate on long or noisy speech. You can switch to " +
                 "the large model in Settings."
         plan.tier == Tier.MINIMAL ->
-            "OpenWispr picked its smallest speech model (${plan.downloadMb}MB) so it runs " +
-                "comfortably on this phone. Still fully on-device — best with short, clear " +
-                "dictation. Larger models are in Settings if you want to try one."
+            // No longer apologetic about accuracy: this tier is tinyasr now, which measured
+            // better than the model one size up used to be here. The honest caveat left is
+            // that it is one language pack rather than Whisper's everything-at-once.
+            "OpenWispr picked a compact speech model (${plan.downloadMb}MB) so it runs " +
+                "comfortably on this phone. Still fully on-device, and it punctuates as it " +
+                "goes. Other models and languages are in Settings."
         else -> null
     }
 
@@ -190,15 +204,16 @@ object DeviceFit {
         val plan = plan(context)
         val ramGb = totalRamBytes(context).toDouble() / GIB
         val ram = if (ramGb > 0) String.format("%.1fGB RAM", ramGb) else "unknown RAM"
-        val stt = if (plan.usesParakeet) ParakeetModelManager.LABEL
-        else WhisperModelManager.model(plan.sttModel).label
+        val stt = plan.tinyAsrPack?.label
+            ?: if (plan.usesParakeet) ParakeetModelManager.LABEL
+            else WhisperModelManager.model(plan.sttModel).label
         return "This device: $ram — recommended: $stt"
     }
 
     private fun sttFor(tier: Tier) = when (tier) {
         Tier.FULL -> ParakeetModelManager.MODEL_ID
         Tier.COMPACT -> "base"
-        Tier.MINIMAL -> "tiny"
+        Tier.MINIMAL -> TinyAsrModelManager.ENGLISH.modelId
     }
 
     private fun llmFor(tier: Tier) = when (tier) {
@@ -213,6 +228,8 @@ object DeviceFit {
     // being a few MB out is harmless — being wrong by a tier is not.
     private fun sttBytes(id: String): Long = when {
         OnDeviceStt.isParakeet(id) -> 631L * 1024 * 1024
+        // A pack plus the shared VAD and paragraph models, which the first pack pulls too.
+        OnDeviceStt.isTinyAsr(id) -> 41L * 1024 * 1024
         id == "small" -> 488L * 1024 * 1024
         id == "base" -> 142L * 1024 * 1024
         else -> 75L * 1024 * 1024
