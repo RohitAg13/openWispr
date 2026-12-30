@@ -1,0 +1,5 @@
+Hindi, Marathi and Urdu get a speech model built for them, and your saved words stop rewriting your dictations.
+
+• Hindi, Marathi and Urdu now use a new on-device engine: 43MB instead of 631MB, and far more accurate. English is unchanged.
+• The model list shows only models that fit your language.
+• Saved words are no longer suggested to the recognizer unless they look like names. An everyday word in your list could be heard in place of what you said.
