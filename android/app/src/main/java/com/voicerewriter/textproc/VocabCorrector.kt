@@ -31,7 +31,7 @@ object VocabCorrector {
         val sb = StringBuilder("Glossary: ")
         // Names only. Priority for the capped budget: terms the user actually had to correct
         // (learnedAliases — proven mishearings) first, then manual, then imported contacts.
-        val ranked = vocab.filter { !it.isSnippet }.sortedWith(
+        val ranked = vocab.filter { !it.isSnippet && worthBiasing(it.canonical) }.sortedWith(
             compareByDescending<VocabEntry> { it.learnedAliases.isNotEmpty() }.thenBy { it.source != "manual" },
         )
         for (e in ranked) {
@@ -132,6 +132,47 @@ object VocabCorrector {
         return sb.toString()
     }
 
+    /**
+     * Whether [word] is an everyday English word the vocabulary must never rewrite or learn.
+     * Exposed for [VocabRepository.learnFromEdit], which has to make the same judgement.
+     */
+    fun isEverydayWord(word: String): Boolean = word.trim().lowercase() in COMMON_WORDS
+
+    /**
+     * Whether a canonical belongs in the recognizer's hotword list.
+     *
+     * Biasing is not free the way a post-hoc correction is: a hotword is a thumb on the
+     * decoder's scale for every frame of audio, and a decoder told to expect an ordinary word
+     * will find it. Measured on a real 31-second dictation whose glossary had picked up
+     * "sour", "AI", "mean", "start", "have", "we" and "by": the word "ASR" came out as
+     * "AI sour", and reproducing the same audio with the same 28-phrase list at the shipped
+     * score reproduced it exactly. Dropping those phrases transcribes "ASR" correctly with no
+     * biasing at all.
+     *
+     * So the list is restricted to what a glossary is actually for — names, acronyms and
+     * product terms, the things a general recognizer has no reason to know. The proxy is
+     * orthographic: a capital letter anywhere, a digit, or internal punctuation. That
+     * deliberately excludes an ordinary lowercase noun the user does care about, like a dish
+     * name. Those are not lost — [correct] still fixes them after the fact, where a wrong
+     * guess costs one word instead of warping the whole decode.
+     */
+    internal fun worthBiasing(canonical: String): Boolean {
+        val c = canonical.trim()
+        // Two characters is below what the context graphs can represent anyway, and short
+        // fragments are the ones that collide with real speech.
+        if (c.length < 3) return false
+        if (c.lowercase() in COMMON_WORDS) return false
+        // Needs letters to have a pronunciation the decoder can match at all. "2-3" was in a
+        // real glossary and got injected over a spoken "TinyASR"; a bare number or symbol has
+        // no phonetic shape of its own, so it attaches to whatever is nearby.
+        if (c.none { it.isLetter() }) return false
+        // A capital or a digit somewhere is the orthographic signature of a name, an acronym or
+        // a product. Without one it is an ordinary lowercase word or phrase — "my email" also
+        // came from a real glossary — which the recognizer either knows already or should not
+        // be pushed toward.
+        return c.any { it.isUpperCase() || it.isDigit() }
+    }
+
     // ---- matching ----
 
     /** 0..1 similarity of an input window to a target phrase (token-wise). */
@@ -211,6 +252,14 @@ object VocabCorrector {
      * so importing such contacts can't corrupt ordinary speech.
      */
     private val COMMON_WORDS = setOf(
+        // The short function words come first because their absence was a real bug: a
+        // dictation of "...is now active on your pixel" came back as "this your pixel",
+        // because a learned entry mapped the alias "on" to the canonical "this" and "on" was
+        // not on this list, so the single-token guard below let it through. Any word in here
+        // can never be rewritten by the vocabulary, which for a word this common is the only
+        // safe setting.
+        "on", "in", "at", "to", "of", "by", "up", "we", "us", "it", "is", "be", "as", "so",
+        "do", "if", "or", "no", "my", "me", "he", "an", "a", "i",
         "the", "and", "for", "are", "you", "your", "with", "this", "that", "have",
         "from", "they", "what", "when", "will", "would", "there", "their", "right",
         "write", "here", "hear", "one", "two", "ten", "now", "not", "but", "can",

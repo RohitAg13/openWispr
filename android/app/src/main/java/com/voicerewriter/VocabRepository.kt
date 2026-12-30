@@ -2,6 +2,7 @@ package com.voicerewriter
 
 import android.content.Context
 import android.util.Log
+import com.voicerewriter.textproc.VocabCorrector
 import com.voicerewriter.textproc.VocabEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -78,7 +79,19 @@ class VocabRepository(context: Context) {
         val nameLike = Regex("^[\\p{L}][\\p{L}'’-]+$") // alphabetic, len ≥ 2 (no numbers/@/.)
         val subs = a.indices.mapNotNull { i ->
             val x = a[i]; val y = b[i]
-            if (!x.equals(y, ignoreCase = true) && nameLike.matches(x) && nameLike.matches(y)) x to y else null
+            if (x.equals(y, ignoreCase = true)) return@mapNotNull null
+            if (!nameLike.matches(x) || !nameLike.matches(y)) return@mapNotNull null
+            // A reworded sentence is not a mishearing. Positional pairing cannot tell the two
+            // apart: "we have back home" edited to "have we by honey" is the same token count,
+            // so every pair looked like a correction and all four were learned. One real
+            // vocabulary ended up holding "we"->"have" *and* "Have"->"we", "back"->"by" *and*
+            // "by"->"back", "home"->"honey" *and* "honey"->"home" — rules that cancel each
+            // other and corrupt ordinary sentences in both directions. A pair touching an
+            // everyday word is therefore never learned; names and jargon still are.
+            if (VocabCorrector.isEverydayWord(x) || VocabCorrector.isEverydayWord(y)) {
+                return@mapNotNull null
+            }
+            x to y
         }
         if (subs.isEmpty() || subs.size > 5) return 0 // nothing, or a big rewrite — don't pollute
         for ((wrong, right) in subs) learnAlias(wrong, right)
