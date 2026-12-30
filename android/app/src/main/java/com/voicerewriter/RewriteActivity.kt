@@ -809,7 +809,7 @@ class RewriteActivity : ComponentActivity() {
                     // spinner and start the moment it lands; only a genuinely stalled or
                     // failed download should reach the error below. Nudge the download too,
                     // in case it hasn't started yet (e.g. this is a resumed process).
-                    OnDeviceStt.parakeetBundle(s.sttModel, s.sttLanguage)?.ensureDownloading(this)
+                    OnDeviceStt.ensureEngineDownloading(this, s.sttModel, s.sttLanguage)
                     error = null
                     stage = Stage.WAITING_MODEL
                     scope.launch {

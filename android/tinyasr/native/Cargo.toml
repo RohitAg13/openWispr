@@ -1,0 +1,23 @@
+[package]
+name = "tinyasr_jni"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# A JNI shim over tinyasr. Deliberately a Rust cdylib rather than a C shim over
+# include/tinyasr.h: the C API exposes only free-text context biasing
+# (tinyasr_file_set_context), while the explicit hotword list we actually need —
+# Transcription::set_context_phrases — is Rust-only. Going through the C header would
+# cost us the one feature that makes this engine worth shipping.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

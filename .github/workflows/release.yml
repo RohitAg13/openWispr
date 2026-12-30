@@ -41,6 +41,12 @@ jobs:
           curl -fSL --retry 3 -o app/libs/sherpa-onnx-static-link-onnxruntime-1.13.3.aar \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar
 
+      - name: Build tinyasr JNI shim (on-device tinyasr STT; gitignored binary)
+        working-directory: android/tinyasr
+        run: |
+          rustup target add aarch64-linux-android
+          ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/29.0.13113456" ./build-native.sh
+
       - name: Decode release keystore
         env:
           KEYSTORE_B64: ${{ secrets.OPENWISPR_KEYSTORE_BASE64 }}

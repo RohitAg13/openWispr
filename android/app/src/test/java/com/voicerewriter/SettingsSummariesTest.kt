@@ -11,6 +11,38 @@ import org.junit.Test
  */
 class SettingsSummariesTest {
 
+    // --- the engine note under the language row ---
+    // It went stale once already: it promised Whisper for Hindi after Hindi started routing to
+    // tinyasr. These pin it to what the router actually returns.
+
+    @Test fun `the engine note stays quiet when the selected model is the one that runs`() {
+        assertEquals(null, engineNoteFor(ParakeetModelManager.ENGLISH.modelId, "en"))
+        assertEquals(null, engineNoteFor("small", "hi"))
+    }
+
+    @Test fun `hindi on parakeet names tinyasr, which is what now runs`() {
+        val note = engineNoteFor(ParakeetModelManager.ENGLISH.modelId, "hi")
+        assertEquals("Uses ${TinyAsrModelManager.HINDI.label}", note)
+    }
+
+    @Test fun `a language nothing local covers still admits it falls back to whisper`() {
+        // Japanese: no Parakeet bundle, no tinyasr pack.
+        val note = engineNoteFor(ParakeetModelManager.ENGLISH.modelId, "ja")
+        assertTrue("should name Whisper, got '$note'", note!!.startsWith("Uses Whisper"))
+        assertTrue("should say which engine fell short, got '$note'", note.contains("Parakeet"))
+    }
+
+    @Test fun `a european language on parakeet names the multilingual bundle`() {
+        assertEquals("Uses Parakeet multilingual", engineNoteFor(ParakeetModelManager.ENGLISH.modelId, "de"))
+    }
+
+    @Test fun `tinyasr english with a language no pack covers blames tinyasr, not parakeet`() {
+        val note = engineNoteFor(TinyAsrModelManager.ENGLISH.modelId, "ja")
+        assertTrue("should name Whisper, got '$note'", note!!.startsWith("Uses Whisper"))
+        assertTrue("should blame tinyasr, got '$note'", note.contains("tinyasr"))
+    }
+
+
     @Test
     fun `voice summary names the language first and the engine second`() {
         assertEquals("English · on-device", voiceSummary("en", "local"))
