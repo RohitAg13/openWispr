@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only additions.
+
+  The IME spike lives here rather than in main/ on purpose: it answers one question
+  (does commitText land in the apps that defeat the accessibility service?) and is not a
+  usable keyboard. Declaring it in the debug source set means it cannot reach a release
+  build, so there is no window in which a half-built keyboard is installable by users.
+
+  When spec-ime.md Phase B starts, the real OpenWisprIme moves to main/ and this goes away.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <service
+            android:name=".ImeSpikeService"
+            android:label="OpenWispr (spike — not a keyboard)"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/ime_spike" />
+        </service>
+    </application>
+
+</manifest>
