@@ -7,9 +7,9 @@ typed straight into the field you're in.** Or select text in any app → tap
 selection in place.
 
 It ships a tuned set of prompts, a voice profile, anti-AI guardrails, and
-OpenAI-compatible gateway logic (Vercel AI Gateway / OpenRouter / Anthropic /
-custom). Both stages can run **fully on-device**: speech-to-text via whisper.cpp and the
-rewrite/cleanup via llama.cpp (a small local model) — or via the cloud
+OpenAI-compatible gateway logic (Vercel AI Gateway / OpenRouter / AI API
+(aiapi.network) / Anthropic / custom). Both stages can run **fully on-device**:
+speech-to-text via whisper.cpp and the rewrite/cleanup via llama.cpp (a small local model) — or via the cloud
 (OpenAI-compatible Whisper + Anthropic/OpenRouter/custom). Each is selectable in
 Settings, so you can mix (e.g. local STT + cloud LLM) or go fully offline.
 

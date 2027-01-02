@@ -57,7 +57,7 @@
         "headers": ["Stage", "Providers", "What is sent"],
         "rows": [
           ["<b>Speech</b>", "Groq · OpenAI · any OpenAI-compatible endpoint you name", "The recorded audio file, plus your vocabulary bias prompt"],
-          ["<b>Polish</b>", "Anthropic · Vercel AI Gateway · OpenRouter · any OpenAI-compatible endpoint you name", "The cleaned-up text"]
+          ["<b>Polish</b>", "Anthropic · Vercel AI Gateway · OpenRouter · AI API (aiapi.network) · any OpenAI-compatible endpoint you name", "The cleaned-up text"]
         ]
       }
     },

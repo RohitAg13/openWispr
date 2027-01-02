@@ -100,6 +100,15 @@ object Defaults {
             keyUrl = "https://openrouter.ai/keys",
             modelHint = "Format: provider/model (browse models at openrouter.ai/models)",
         ),
+        "aiapi-network" to Provider(
+            id = "aiapi-network",
+            label = "AI API",
+            endpoint = "https://api.aiapi.network/v1/chat/completions",
+            defaultModel = "glm-5.3-flash",
+            keyHelp = "Get a key at aiapi.network/keys",
+            keyUrl = "https://aiapi.network/keys",
+            modelHint = "Model id without a provider prefix, e.g. glm-5.3-flash or gpt-6.1-terra (see aiapi.network/models)",
+        ),
         "custom" to Provider(
             id = "custom",
             label = "Custom (OpenAI-compatible)",

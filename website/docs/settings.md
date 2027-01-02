@@ -60,7 +60,7 @@ With On-device selected, you get the model list instead, headed by the line *"Mo
 | **Polish model** | OpenWispr Cleanup (Qwen3 0.6B) | Also Gemma 3 270M ~241 MB and Qwen3 0.6B ~639 MB. |
 | **Creativity** | 0.7 | A 0 to 1 slider — the sampling temperature. **Cloud only:** it is sent to an OpenAI-compatible provider, omitted for Anthropic (whose recent models reject it), and not used at all by the on-device models. |
 | **Anti-AI phrasing** | On | A long list of guardrails against stock model phrasing, appended to the polish prompt. **Cloud only** — the on-device models get a deliberately short prompt instead, because sub-1B models loop on long guardrails. |
-| **Use a cloud model instead** | collapsed, and off | Anthropic (Claude) · Vercel AI Gateway · OpenRouter · Custom (OpenAI-compatible). Each needs your own API key; Custom also needs an endpoint URL. |
+| **Use a cloud model instead** | collapsed, and off | Anthropic (Claude) · Vercel AI Gateway · OpenRouter · AI API (aiapi.network) · Custom (OpenAI-compatible). Each needs your own API key; Custom also needs an endpoint URL. |
 
 *Section 3*
 
