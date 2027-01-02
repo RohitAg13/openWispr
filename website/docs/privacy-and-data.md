@@ -49,7 +49,7 @@ When you do enable one, the traffic goes from your device straight to the provid
 | Stage | Providers | What is sent |
 | --- | --- | --- |
 | **Speech** | Groq · OpenAI · any OpenAI-compatible endpoint you name | The recorded audio file, plus your vocabulary bias prompt |
-| **Polish** | Anthropic · Vercel AI Gateway · OpenRouter · any OpenAI-compatible endpoint you name | The cleaned-up text |
+| **Polish** | Anthropic · Vercel AI Gateway · OpenRouter · AI API (aiapi.network) · any OpenAI-compatible endpoint you name | The cleaned-up text |
 
 *Telemetry*
 

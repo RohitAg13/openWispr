@@ -69,7 +69,7 @@
           ["<b>Polish model</b>", "OpenWispr Cleanup (Qwen3 0.6B)", "Also Gemma 3 270M ~241&nbsp;MB and Qwen3 0.6B ~639&nbsp;MB."],
           ["<b>Creativity</b>", "0.7", "A 0 to 1 slider — the sampling temperature. <b>Cloud only:</b> it is sent to an OpenAI-compatible provider, omitted for Anthropic (whose recent models reject it), and not used at all by the on-device models."],
           ["<b>Anti-AI phrasing</b>", "On", "A long list of guardrails against stock model phrasing, appended to the polish prompt. <b>Cloud only</b> — the on-device models get a deliberately short prompt instead, because sub-1B models loop on long guardrails."],
-          ["<b>Use a cloud model instead</b>", "collapsed, and off", "Anthropic (Claude) · Vercel AI Gateway · OpenRouter · Custom (OpenAI-compatible). Each needs your own API key; Custom also needs an endpoint URL."]
+          ["<b>Use a cloud model instead</b>", "collapsed, and off", "Anthropic (Claude) · Vercel AI Gateway · OpenRouter · AI API (aiapi.network) · Custom (OpenAI-compatible). Each needs your own API key; Custom also needs an endpoint URL."]
         ]
       }
     },
